@@ -1,0 +1,89 @@
+spring:
+  application.name: stuvvion-einvoicing
+  r2dbc:
+    url: ${DB_R2DBC_URL}
+    username: ${DB_USER}
+    password: ${DB_PASSWORD}
+  flyway:
+    url: ${DB_JDBC_URL}
+    user: ${DB_USER}
+    password: ${DB_PASSWORD}
+    locations: classpath:db/migration
+    default-schema: einvoicing
+    create-schemas: true
+  security.oauth2.resourceserver.jwt.jwk-set-uri: ${MANAGEMENT_JWKS_URI}
+
+server.port: ${SERVER_PORT:8080}
+
+einvoicing:
+  provider:   # Anexo 26 ficha SRI v2.34: datos del proveedor del sistema (OBLIGATORIO; sin ruc el arranque falla)
+    ruc: ${PROVIDER_RUC}
+    legal-name: ${PROVIDER_LEGAL_NAME}
+    trade-name: ${PROVIDER_TRADE_NAME:}
+    address: ${PROVIDER_ADDRESS:}
+    email: ${PROVIDER_EMAIL:}
+    phone: ${PROVIDER_PHONE:}
+  contingency:
+    failure-threshold: ${CONTINGENCY_FAILURE_THRESHOLD:3}
+    probe-interval-seconds: ${CONTINGENCY_PROBE_SECONDS:30}
+    alert-after-minutes: [15, 240, 1320]
+  chile:
+    enabled: ${CL_ENABLED:false}
+  security:
+    audience: ${MANAGEMENT_JWT_AUDIENCE:stuvvion-management}
+    # Management emite tokens con iss distinto por tipo de actor (docs/CUSTOMER_AUTH.md de Management)
+    allowed-issuers:
+      - stuvvion-management-tenant
+      - stuvvion-management-service
+  management:
+    base-url: ${MANAGEMENT_BASE_URL}
+    token-url: ${MANAGEMENT_TOKEN_URL}
+    client-id: ${MANAGEMENT_CLIENT_ID:stuvvion-stuvfact}
+    client-secret: ${MANAGEMENT_CLIENT_SECRET}
+    app-key: stuvfact
+    entitlements-cache-seconds: 300
+    # true: si Management no responde, se deniega (fail-closed). No se recomienda cambiar.
+    fail-closed: true
+  vault:
+    master-key: ${VAULT_MASTER_KEY}
+    key-id: ${VAULT_KEY_ID:1}
+    rekey-on-startup: ${VAULT_REKEY_ON_STARTUP:false}
+  sri:
+    recepcion-test: ${SRI_RECEPCION_TEST}
+    autorizacion-test: ${SRI_AUTORIZACION_TEST}
+    recepcion-prod: ${SRI_RECEPCION_PROD}
+    autorizacion-prod: ${SRI_AUTORIZACION_PROD}
+    connect-timeout-ms: 5000
+    read-timeout-ms: 30000
+    max-concurrent-calls: 8
+    # Ficha técnica: el SRI indica máx. 24 h desde RECIBIDA para autorizar (ver docs/04)
+    authorization-deadline-hours: 24
+  signing:
+    max-concurrent: 4
+  # Autocompletado por RUC/cédula. Fuente 1: Taxo (requiere clave). Fuente 2: catastro público del SRI (sin clave; desactivado hasta probarlo).
+  taxpayer:
+    per-minute: 30
+    taxo:
+      base-url: ${TAXO_BASE_URL:https://api.taxo.ws}
+      api-key: ${TAXO_API_KEY:}
+      timeout-ms: 6000
+    sri:
+      enabled: ${SRI_CATASTRO_ENABLED:false}
+      base-url: ${SRI_CATASTRO_URL:https://srienlinea.sri.gob.ec}
+      timeout-ms: 6000
+  # Sesión web tras el SSO de Management (no es login propio). secure-cookie=false solo para desarrollo local en http.
+  session:
+    cookie-name: STUVFACT_SESSION
+    ttl-hours: 8
+    secure-cookie: ${SESSION_COOKIE_SECURE:true}
+  outbox:
+    poll-interval-ms: 2000
+    batch-size: 20
+
+management:
+  endpoints.web.exposure.include: health,info,prometheus
+  endpoint.health.probes.enabled: true
+
+logging.level:
+  root: INFO
+  # NUNCA habilitar DEBUG de r2dbc/sql en producción: puede volcar datos fiscales.

@@ -1,0 +1,35 @@
+# Reglas de alerta de contingencia (Prometheus/Alertmanager). Las métricas las publica ContingencyMetrics.
+groups:
+  - name: stuvfact-contingency
+    rules:
+      - alert: SriCircuitOpen
+        expr: max(einvoicing_contingency_mode) == 1
+        for: 2m
+        labels: { severity: warning }
+        annotations:
+          summary: "Facturación en contingencia: el SRI no responde (circuito abierto)"
+          runbook: "docs/14_CONTINGENCIA.md#runbook"
+      - alert: SriCircuitOpenLong
+        expr: max(einvoicing_contingency_open_seconds) > 900
+        labels: { severity: critical }
+        annotations:
+          summary: "SRI sin respuesta hace más de 15 min; hay comprobantes sin transmitir"
+          runbook: "docs/14_CONTINGENCIA.md#runbook"
+      - alert: QueueOldestPendingNearSriLimit
+        expr: max(einvoicing_queue_oldest_pending_seconds) > 79200   # 22 h; el SRI autoriza en máximo 24 h
+        labels: { severity: critical }
+        annotations:
+          summary: "Hay un comprobante pendiente con más de 22 h (límite SRI: 24 h)"
+          runbook: "docs/14_CONTINGENCIA.md#runbook"
+      - alert: QueueGrowing
+        expr: max(einvoicing_queue_pending_documents) > 200 and max(einvoicing_contingency_mode) == 0
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "Cola alta con el SRI operativo: revisar worker, certificados o rechazos"
+      - alert: ContingencyMetricsMissing
+        expr: absent(einvoicing_contingency_mode)
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "No llegan métricas de contingencia: la alerta de caída del SRI quedó ciega"

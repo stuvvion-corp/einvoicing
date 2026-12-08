@@ -1,0 +1,4 @@
+user default off
+user admin on >__REDIS_PASSWORD__ allcommands allkeys
+user api-user on >__REDIS_PASSWORD__ ~cache:* ~session:* ~rate:* ~refresh:* ~refresh-family:* ~otp:* +get +set +del +expire +ttl +incr +decr +sadd +smembers +xadd +xread +xgroup +ping +info
+user worker-user on >__REDIS_PASSWORD__ ~stream:* +xadd +xread +xgroup +xack +ping

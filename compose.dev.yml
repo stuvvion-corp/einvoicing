@@ -1,0 +1,12 @@
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: einvoicing
+      POSTGRES_USER: ${DB_USER:?definir DB_USER}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?definir DB_PASSWORD}
+    ports: ["127.0.0.1:5432:5432"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d einvoicing"]
+      interval: 5s
+      retries: 10

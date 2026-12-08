@@ -1,0 +1,307 @@
+networks:
+  backend:
+    driver: bridge
+  observability:
+    driver: bridge
+volumes:
+  postgres_primary_data:
+  postgres_replica_data:
+  redis_data:
+  grafana_lgtm_data:
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+services:
+  # =========================
+  # NGINX (Reverse Proxy + TLS ready)
+  # =========================
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: ${APPLICATION_NAME}-${ENV_NAME}-nginx
+    restart: unless-stopped
+    networks:
+      - backend
+    ports:
+      - "8081:80"
+      - "8443:443"
+    depends_on:
+      api:
+        condition: service_healthy
+    volumes:
+      - ./docker/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      # Uncomment when you have real certificates:
+      # - ./docker/nginx/certs:/etc/nginx/certs:ro
+    security_opt:
+      - no-new-privileges:true
+    logging: *default-logging
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:80"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          memory: 128m
+  # =========================
+  # GRAFANA LGTM (Observability)
+  # =========================
+  grafana-lgtm:
+    image: grafana/otel-lgtm:0.7.1
+    container_name: ${APPLICATION_NAME}-${ENV_NAME}-lgtm
+    restart: unless-stopped
+    networks:
+      - observability
+      - backend
+    ports:
+      - "3002:3000"
+      - "4317:4317"
+      - "4318:4318"
+    volumes:
+      - grafana_lgtm_data:/data
+    logging: *default-logging
+    deploy:
+      resources:
+        limits:
+          memory: 1g
+  # =========================
+  # MAILHOG (SMTP + Web UI) - solo dev/staging
+  # =========================
+  mailhog:
+    image: mailhog/mailhog:latest
+    container_name: ${APPLICATION_NAME}-${ENV_NAME}-mailhog
+    restart: unless-stopped
+    networks:
+      - backend
+    ports:
+      - "1025:1025"
+      - "8025:8025"
+    logging: *default-logging
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:8025"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          memory: 128m
+  # =========================
+  # POSTGRES PRIMARY
+  # =========================
+  postgres-primary:
+    image: pgvector/pgvector:pg16
+    container_name: ${APPLICATION_NAME}-${ENV_NAME}-postgres-primary
+    restart: unless-stopped
+    networks:
+      - backend
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    # In production, DO NOT publish the port to the host: only the 'backend' network
+    # needs it. Comment it out or bind it to localhost if you need manual access.
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT_PRIMARY}:5432"
+    volumes:
+      - postgres_primary_data:/var/lib/postgresql/data
+      - ./src/main/resources/schema.sql:/docker-entrypoint-initdb.d/init.sql:ro
+      - ./docker/postgres/primary.conf:/etc/postgresql/postgresql.conf:ro
+      - ./docker/postgres/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
+    command: >
+      postgres -c config_file=/etc/postgresql/postgresql.conf
+               -c hba_file=/etc/postgresql/pg_hba.conf
+    security_opt:
+      - no-new-privileges:true
+    logging: *default-logging
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    deploy:
+      resources:
+        limits:
+          memory: 1g
+  # =========================
+  # POSTGRES REPLICA
+  # =========================
+  postgres-replica:
+    image: pgvector/pgvector:pg16
+    container_name: ${APPLICATION_NAME}-${ENV_NAME}-postgres-replica
+    user: root
+    restart: unless-stopped
+    networks:
+      - backend
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT_REPLICA}:5432"
+    volumes:
+      - postgres_replica_data:/var/lib/postgresql/data
+      - ./docker/postgres/replica.conf:/etc/postgresql/postgresql.conf:ro
+    depends_on:
+      postgres-primary:
+        condition: service_healthy
+    command: >
+      bash -c "
+      rm -rf /var/lib/postgresql/data/*;
+      until pg_basebackup -h postgres-primary -D /var/lib/postgresql/data -U ${POSTGRES_USER} -Fp -Xs -P -R; do
+        echo 'Waiting for the primary...';
+        sleep 5;
+      done;
+      chown -R postgres:postgres /var/lib/postgresql/data;
+      chmod 700 /var/lib/postgresql/data;
+      exec gosu postgres postgres -c config_file=/etc/postgresql/postgresql.conf
+      "
+    logging: *default-logging
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          memory: 1g
+  # =========================
+  # REDIS
+  # =========================
+  redis:
+    image: redis:7.2-alpine
+    container_name: ${APPLICATION_NAME}-${ENV_NAME}-redis
+    restart: unless-stopped
+    networks:
+      - backend
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+    ports:
+      - "127.0.0.1:${REDIS_PORT}:6379"
+    volumes:
+      - redis_data:/data
+      - ./docker/redis/redis.conf:/usr/local/etc/redis/redis.conf:ro
+      - ./docker/redis/users.acl.template:/usr/local/etc/redis/users.acl.template:ro
+      - ./docker/redis/entrypoint.sh:/usr/local/bin/redis-entrypoint.sh:ro
+    entrypoint: ["/bin/sh", "/usr/local/bin/redis-entrypoint.sh"]
+    security_opt:
+      - no-new-privileges:true
+    logging: *default-logging
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$${REDIS_PASSWORD}\" --user admin ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    deploy:
+      resources:
+        limits:
+          memory: 1200m
+  # =========================
+  # API (SPRING BOOT)
+  # =========================
+  api:
+    image: facturacion-app:latest
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: ${APPLICATION_NAME}-${ENV_NAME}-api
+    restart: unless-stopped
+    init: true
+    networks:
+      - backend
+      - observability
+    ports:
+      - "${API_PORT}:8080"
+    env_file:
+      - .env.dev
+    environment:
+      SPRING_PROFILES_ACTIVE: dev
+      ENV_NAME: dev
+    depends_on:
+      postgres-primary:
+        condition: service_healthy
+      postgres-replica:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    security_opt:
+      - no-new-privileges:true
+    logging: *default-logging
+    healthcheck:
+      test: [ "CMD", "curl", "-fs", "http://localhost:8080/actuator/health" ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 180s
+    deploy:
+      resources:
+        limits:
+          memory: 1g
+          cpus: "1.5"
+        reservations:
+          memory: 512m
+  # =========================
+  # WORKER (Redis Streams Consumer)
+  # =========================
+  worker:
+    image: facturacion-app:latest
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: ${APPLICATION_NAME}-${ENV_NAME}-worker
+    restart: unless-stopped
+    init: true
+    command: ["java", "-jar", "/app/app.jar", "--spring.profiles.active=worker"]
+    networks:
+      - backend
+      - observability
+    env_file:
+      - .env.dev
+    depends_on:
+      api:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      postgres-primary:
+        condition: service_healthy
+    security_opt:
+      - no-new-privileges:true
+    logging: *default-logging
+    deploy:
+      resources:
+        limits:
+          memory: 768m
+          cpus: "1.0"
+  # =========================
+  # SCHEDULER
+  # =========================
+  scheduler:
+    image: facturacion-app:latest
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: ${APPLICATION_NAME}-${ENV_NAME}-scheduler
+    restart: unless-stopped
+    init: true
+    command: ["java", "-jar", "/app/app.jar", "--spring.profiles.active=scheduler"]
+    networks:
+      - backend
+    env_file:
+      - .env.dev
+    depends_on:
+      api:
+        condition: service_healthy
+      postgres-primary:
+        condition: service_healthy
+    security_opt:
+      - no-new-privileges:true
+    logging: *default-logging
+    deploy:
+      resources:
+        limits:
+          memory: 512m
+          cpus: "0.5"

@@ -1,0 +1,75 @@
+package org.stuvvion.einvoicing.issuer.application
+
+import org.springframework.stereotype.Service
+import org.stuvvion.einvoicing.cl.domain.Rut
+import org.stuvvion.einvoicing.document.application.port.output.EntitlementsPort
+import org.stuvvion.einvoicing.shared.*
+import org.stuvvion.einvoicing.shared.crypto.CertificateMetadata
+import java.time.Clock
+import java.time.Duration
+import java.time.Instant
+import java.util.UUID
+
+data class CertificateStatus(val metadata: CertificateMetadata, val daysToExpiry: Long, val expiringSoon: Boolean)
+
+@Service
+class IssuerAdminService(
+    private val repo: IssuerAdminRepository,
+    private val store: CertificateStore,
+    private val entitlements: EntitlementsPort,
+    private val clock: Clock,
+) {
+    suspend fun createIssuer(ctx: RequestContext, n: NewIssuer): UUID {
+        entitlements.requireInvoicing(ctx.organizationId)
+        val v = mutableListOf<String>()
+        when (n.jurisdiction) {
+            "EC" -> if (!n.taxId.matches(Regex("^[0-9]{13}$"))) v += "RUC debe tener 13 dígitos"
+            "CL" -> {
+                if (!Rut.isValid(n.taxId)) v += "RUT inválido (dígito verificador)"
+                if (n.clGiro.isNullOrBlank() || n.clActeco == null || n.clComuna.isNullOrBlank()) v += "Chile requiere giro, código de actividad económica y comuna"
+            }
+            else -> v += "jurisdicción no soportada: ${n.jurisdiction} (EC, CL)"
+        }
+        if (n.legalName.isBlank() || n.matrixAddress.isBlank()) v += "razón social y dirección son obligatorias"
+        if (n.environment !in 1..2) v += "environment debe ser 1 (pruebas) o 2 (producción)"
+        if (v.isNotEmpty()) throw ValidationException(v)
+        return repo.createIssuer(ctx.organizationId, n.copy(taxId = if (n.jurisdiction == "CL") Rut.normalize(n.taxId) else n.taxId))
+    }
+
+    suspend fun createEstablishment(ctx: RequestContext, issuerId: UUID, code: String, address: String): UUID {
+        requireOwn(ctx, issuerId)
+        if (!code.matches(Regex("^[0-9]{3}$"))) throw ValidationException(listOf("code debe tener 3 dígitos"))
+        return repo.createEstablishment(ctx.organizationId, issuerId, code, address)
+    }
+
+    suspend fun createEmissionPoint(ctx: RequestContext, issuerId: UUID, establishmentId: UUID, code: String): UUID {
+        requireOwn(ctx, issuerId)
+        if (!code.matches(Regex("^[0-9]{3}$"))) throw ValidationException(listOf("code debe tener 3 dígitos"))
+        return repo.createEmissionPoint(ctx.organizationId, issuerId, establishmentId, code)
+    }
+
+    /** Alta única del certificado: la contraseña se verifica aquí y nunca más se solicita al emitir. */
+    suspend fun uploadCertificate(ctx: RequestContext, issuerId: UUID, p12: ByteArray, password: CharArray): CertificateStatus {
+        requireOwn(ctx, issuerId)
+        try {
+            val meta = store.replaceActive(ctx.organizationId, issuerId, p12, password, ctx.actorId)
+            return status(meta)
+        } finally {
+            password.fill('\u0000')
+        }
+    }
+
+    suspend fun certificateStatus(ctx: RequestContext, issuerId: UUID): CertificateStatus {
+        requireOwn(ctx, issuerId)
+        return status(repo.certificateMetadata(ctx.organizationId, issuerId) ?: throw NotFoundException("el emisor no tiene certificado activo"))
+    }
+
+    private fun status(m: CertificateMetadata): CertificateStatus {
+        val days = Duration.between(Instant.now(clock), m.notAfter).toDays()
+        return CertificateStatus(m, days, days < 30)
+    }
+
+    private suspend fun requireOwn(ctx: RequestContext, issuerId: UUID) {
+        repo.jurisdictionOf(ctx.organizationId, issuerId) ?: throw NotFoundException("emisor no encontrado")
+    }
+}

@@ -1,0 +1,44 @@
+package org.stuvvion.einvoicing.catalog.adapter.input
+
+import jakarta.validation.Valid
+import jakarta.validation.constraints.*
+import org.springframework.http.HttpStatus
+import org.springframework.security.core.annotation.AuthenticationPrincipal
+import org.springframework.security.oauth2.jwt.Jwt
+import org.springframework.web.bind.annotation.*
+import org.stuvvion.einvoicing.catalog.application.*
+import org.stuvvion.einvoicing.shared.Authz
+import java.math.BigDecimal
+import java.util.UUID
+
+data class CatalogRequest(
+    @field:NotBlank @field:Size(max = 25) val code: String,
+    @field:NotBlank @field:Size(max = 300) val name: String,
+    @field:Pattern(regexp = "^(PRODUCT|SERVICE)$") val kind: String = "PRODUCT",
+    @field:DecimalMin("0") @field:Digits(integer = 8, fraction = 6) val unitPrice: BigDecimal = BigDecimal.ZERO,
+    @field:NotBlank val vatRate: String = "FIFTEEN",
+) { fun toInput() = CatalogInput(code, name, kind, unitPrice, vatRate) }
+data class CatalogIdResponse(val id: UUID)
+
+@RestController
+@RequestMapping("/api/v1/catalog")
+class CatalogController(private val svc: CatalogService) {
+    @GetMapping
+    suspend fun search(@AuthenticationPrincipal jwt: Jwt, @RequestParam(required = false) q: String?,
+                       @RequestParam(defaultValue = "25") limit: Int, @RequestParam(defaultValue = "0") offset: Int) =
+        svc.search(Authz.actor(jwt).organizationId, q, limit, offset)
+
+    @GetMapping("/{id}")
+    suspend fun get(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: UUID) = svc.get(Authz.actor(jwt).organizationId, id)
+
+    @PostMapping @ResponseStatus(HttpStatus.CREATED)
+    suspend fun create(@AuthenticationPrincipal jwt: Jwt, @Valid @RequestBody r: CatalogRequest) =
+        CatalogIdResponse(svc.create(Authz.actor(jwt).organizationId, r.toInput()))
+
+    @PutMapping("/{id}")
+    suspend fun update(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: UUID, @Valid @RequestBody r: CatalogRequest) =
+        svc.update(Authz.actor(jwt).organizationId, id, r.toInput()).let { svc.get(Authz.actor(jwt).organizationId, id) }
+
+    @DeleteMapping("/{id}") @ResponseStatus(HttpStatus.NO_CONTENT)
+    suspend fun delete(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: UUID) = svc.delete(Authz.actor(jwt).organizationId, id)
+}
