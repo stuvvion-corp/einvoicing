@@ -11,6 +11,9 @@ import java.time.Instant
 import java.time.LocalDate
 import java.util.UUID
 import kotlin.test.Test
+import org.junit.jupiter.api.assertThrows
+import org.stuvvion.einvoicing.shared.ValidationException
+import org.stuvvion.einvoicing.document.domain.service.InvoiceValidator
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
@@ -55,8 +58,8 @@ class InvoiceXmlGoldenTest {
 
     @Test fun `el cliente no puede suplantar RUC Proveedor`() {
         val d = data.copy(additionalInfo = mapOf("ruc proveedor" to "9999999999999"))
-        org.junit.jupiter.api.assertThrows<org.stuvvion.einvoicing.shared.ValidationException> {
-            org.stuvvion.einvoicing.document.domain.service.InvoiceValidator.validate(d, InvoiceCalculator.calculate(d))
+        assertThrows<ValidationException> {
+            InvoiceValidator.validate(d, InvoiceCalculator.calculate(d))
         }
     }
 

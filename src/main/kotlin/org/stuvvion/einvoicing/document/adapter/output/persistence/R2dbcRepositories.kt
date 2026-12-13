@@ -1,6 +1,6 @@
 package org.stuvvion.einvoicing.document.adapter.output.persistence
 
-import io.r2dbc.spi.Row
+import io.r2dbc.spi.Readable
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.reactive.asFlow
 import kotlinx.coroutines.reactor.awaitSingle
@@ -18,7 +18,7 @@ import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.util.UUID
 
-private fun Row.instant(c: String): Instant? = get(c, OffsetDateTime::class.java)?.toInstant()
+private fun Readable.instant(c: String): Instant? = get(c, OffsetDateTime::class.java)?.toInstant()
 private fun odt(i: Instant?): OffsetDateTime? = i?.atOffset(ZoneOffset.UTC)
 
 @Repository
@@ -28,7 +28,7 @@ class R2dbcDocumentRepository(private val db: DatabaseClient) : DocumentReposito
         "schema_version, state, tax_status, authorization_number, authorized_at, buyer_id_type, buyer_id, buyer_name, total, " +
         "attempts, next_attempt_at, deadline_at, last_error, version, created_at, updated_at, request_hash"
 
-    private fun map(r: Row) = FiscalDocument(
+    private fun map(r: Readable) = FiscalDocument(
         id = r.get("id", UUID::class.java)!!,
         organizationId = r.get("organization_id", UUID::class.java)!!,
         issuerId = r.get("issuer_id", UUID::class.java)!!,
@@ -184,7 +184,7 @@ class R2dbcIssuerRepository(private val db: DatabaseClient) : IssuerRepository {
                     r.get("serial_hex", String::class.java)!!, r.instant("not_before")!!, r.instant("not_after")!!, true)
             }.one().awaitSingleOrNull()
 
-    private fun issuer(r: Row) = Issuer(
+    private fun issuer(r: Readable) = Issuer(
         id = r.get("id", UUID::class.java)!!, organizationId = r.get("organization_id", UUID::class.java)!!,
         ruc = r.get("ruc", String::class.java)!!, legalName = r.get("legal_name", String::class.java)!!,
         tradeName = r.get("trade_name", String::class.java), matrixAddress = r.get("matrix_address", String::class.java)!!,

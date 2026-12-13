@@ -15,3 +15,7 @@ Carga/rotación de certificados por API (hoy se insertan por SQL/administración
 
 ## Actualización 2026-11-30
 La contraseña del P12 se pide **una sola vez** (`PUT /issuers/{id}/certificate`), se verifica y se sella junto al P12; el firmado la descifra en memoria. El firmador elige la clave vigente de mayor vencimiento (antes tomaba la primera). Chile reutiliza el mismo P12 (XMLDSig). Ver docs/16.
+
+
+## Actualización 2026-12-13
+Perfil SRI explícito en `XadesSigning`: referencia `URI="#comprobante"` con transformada enveloped-signature, C14N inclusiva, RSA-SHA1/SHA1, `xades:SigningCertificate` v1 (no `V2` de EN 319 132), KeyInfo firmado, MimeType `text/xml`. Tras firmar se verifica (JSR-105) y se rechaza si no es válida. Probado: `XadesSigningTest` (firma, XSD, alteración detectada, certificado vencido) y E2E. Sigue pendiente la prueba en celcer.

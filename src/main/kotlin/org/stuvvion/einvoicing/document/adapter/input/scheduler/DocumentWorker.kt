@@ -1,6 +1,7 @@
 package org.stuvvion.einvoicing.document.adapter.input.scheduler
 
-import jakarta.annotation.PostConstruct
+import org.springframework.boot.context.event.ApplicationReadyEvent
+import org.springframework.context.event.EventListener
 import jakarta.annotation.PreDestroy
 import kotlinx.coroutines.*
 import org.slf4j.LoggerFactory
@@ -31,7 +32,8 @@ class DocumentWorker(
     private val log = LoggerFactory.getLogger(javaClass)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
-    @PostConstruct
+    /** Arranca tras ApplicationReadyEvent: Flyway ya migró el esquema (evita BadSqlGrammar al iniciar). */
+    @EventListener(ApplicationReadyEvent::class)
     fun start() {
         scope.launch {
             while (isActive) {

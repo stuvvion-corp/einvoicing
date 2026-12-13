@@ -37,7 +37,7 @@ class R2dbcCatalogRepository(private val db: DatabaseClient) : CatalogRepository
         var s = db.sql("SELECT 1 AS x FROM einvoicing.catalog_item WHERE organization_id=:o AND code=:c" + if (exceptId != null) " AND id<>:e" else "")
             .bind("o", org).bind("c", code)
         if (exceptId != null) s = s.bind("e", exceptId)
-        return s.map { r -> r.get("x", Integer::class.java) }.first().awaitSingleOrNull() != null
+        return s.map { _ -> true }.first().awaitSingleOrNull() != null
     }
 
     override suspend fun insert(org: UUID, i: CatalogInput): UUID {
