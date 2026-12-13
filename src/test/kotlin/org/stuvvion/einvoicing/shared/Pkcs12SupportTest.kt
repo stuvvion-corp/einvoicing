@@ -6,7 +6,7 @@ import org.stuvvion.einvoicing.shared.crypto.Pkcs12Support
 import java.time.Instant
 
 class Pkcs12SupportTest {
-    private val p12 = javaClass.getResourceAsStream("/certs/test-signer.p12")!!.readBytes()
+    private val p12 = org.stuvvion.einvoicing.testsupport.TestCertificates.signerP12
     @Test fun `abre, selecciona y prueba firma con la clave correcta`() {
         val ks = Pkcs12Support.load(p12, "changeit".toCharArray())
         val e = Pkcs12Support.select(ks, "changeit".toCharArray(), Instant.now()); Pkcs12Support.selfTest(e)

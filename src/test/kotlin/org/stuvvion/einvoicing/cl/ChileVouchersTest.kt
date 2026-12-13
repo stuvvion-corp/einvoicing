@@ -26,7 +26,7 @@ class ChileVouchersTest {
         Caf("76086428-5", type, 1, 50, "2026-12-01", "100", "<CAF version=\"1.0\"><DA><RE>76086428-5</RE></DA></CAF>", it.private)
     }
     private fun xml(d: DteData) = DteXmlBuilder.build(d, caf(d.type.code), DteCalculator.calculate(d.type, d.lines), LocalDateTime.of(2026, 12, 3, 10, 0))
-    private fun parses(s: String) = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }.newDocumentBuilder().parse(s.byteInputStream(Charsets.ISO_8859_1))
+    private fun parses(s: String) = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }.newDocumentBuilder().parse(org.xml.sax.InputSource(java.io.StringReader(s)))
 
     @Test fun `nota de credito sin referencia es invalida`() {
         val e = DteValidator.validate(data(DteType.NOTA_CREDITO))
@@ -73,7 +73,7 @@ class ChileVouchersTest {
     }
 
     @Test fun `un DTE de nota de debito firmado contiene Signature`() {
-        val p12 = javaClass.getResourceAsStream("/certs/test-signer.p12")!!.readBytes()
+        val p12 = org.stuvvion.einvoicing.testsupport.TestCertificates.signerP12
         val pw = "changeit".toCharArray()
         val entry = Pkcs12Support.select(Pkcs12Support.load(p12, pw), pw, Instant.now())
         val signed = DsigSigner.sign(xml(data(DteType.NOTA_DEBITO, listOf(ref.copy(codRef = 3)))), "F1T56", "DTE", entry)
@@ -81,7 +81,7 @@ class ChileVouchersTest {
     }
 
     @Test fun `la semilla se firma en documento completo`() {
-        val p12 = javaClass.getResourceAsStream("/certs/test-signer.p12")!!.readBytes()
+        val p12 = org.stuvvion.einvoicing.testsupport.TestCertificates.signerP12
         val pw = "changeit".toCharArray()
         val entry = Pkcs12Support.select(Pkcs12Support.load(p12, pw), pw, Instant.now())
         val s = DsigSigner.signWhole("<getToken><item><Semilla>123</Semilla></item></getToken>", entry)

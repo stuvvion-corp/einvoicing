@@ -1,5 +1,7 @@
 package org.stuvvion.einvoicing.contact.application
 
+import org.stuvvion.einvoicing.shared.NotFoundException
+import org.stuvvion.einvoicing.shared.ConflictException
 import org.springframework.stereotype.Service
 import org.stuvvion.einvoicing.contact.domain.EcuadorId
 import org.stuvvion.einvoicing.shared.ValidationException
@@ -31,21 +33,21 @@ class ContactService(private val repo: ContactRepository) {
     suspend fun search(org: UUID, q: String?, kind: String?, limit: Int, offset: Int) =
         repo.search(org, q?.trim()?.takeIf { it.isNotEmpty() }, kind, limit.coerceIn(1, 100), offset.coerceAtLeast(0))
 
-    suspend fun get(org: UUID, id: UUID) = repo.find(org, id) ?: throw org.stuvvion.einvoicing.shared.NotFoundException("contacto no encontrado")
+    suspend fun get(org: UUID, id: UUID) = repo.find(org, id) ?: throw NotFoundException("contacto no encontrado")
 
     suspend fun create(org: UUID, c: ContactInput): UUID {
         val n = normalize(c)
         if (repo.findByIdentification(org, n.idType, n.identification) != null)
-            throw org.stuvvion.einvoicing.shared.ConflictException("ya existe un contacto con esa identificación")
+            throw ConflictException("ya existe un contacto con esa identificación")
         return repo.insert(org, n)
     }
 
     suspend fun update(org: UUID, id: UUID, c: ContactInput) {
-        if (!repo.update(org, id, normalize(c))) throw org.stuvvion.einvoicing.shared.NotFoundException("contacto no encontrado")
+        if (!repo.update(org, id, normalize(c))) throw NotFoundException("contacto no encontrado")
     }
 
     suspend fun delete(org: UUID, id: UUID) {
-        if (!repo.deactivate(org, id)) throw org.stuvvion.einvoicing.shared.NotFoundException("contacto no encontrado")
+        if (!repo.deactivate(org, id)) throw NotFoundException("contacto no encontrado")
     }
 
     /** Importación CSV: cabecera `tipo_id,identificacion,razon_social,nombre_comercial,email,telefono,direccion`. Crea o actualiza por identificación. */

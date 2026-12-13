@@ -11,7 +11,7 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 
 class DsigAndTedTest {
-    private val p12 = javaClass.getResourceAsStream("/certs/test-signer.p12")!!.readBytes()
+    private val p12 = org.stuvvion.einvoicing.testsupport.TestCertificates.signerP12
     private val pw = "changeit".toCharArray()
     private val entry = Pkcs12Support.select(Pkcs12Support.load(p12, pw), pw, java.time.Instant.now())
 
