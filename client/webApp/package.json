@@ -1,0 +1,43 @@
+{
+  "name": "webApp",
+  "version": "1.0.0",
+  "description": "Web application that uses Kotlin Multiplatform Library",
+  "type": "module",
+  "scripts": {
+    "build": "tsc && vite build",
+    "start": "vite",
+    "build:qa": "tsc && vite build --mode qa",
+    "start:qa": "vite --mode qa"
+  },
+  "dependencies": {
+    "@fontsource-variable/outfit": "^5.3.0",
+    "@fontsource-variable/raleway": "^5.3.0",
+    "@hugeicons/core-free-icons": "^4.4.0",
+    "@hugeicons/react": "^1.1.10",
+    "@tanstack/react-table": "^8.21.3",
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
+    "cn": "^0.5.2",
+    "input-otp": "^1.5.0",
+    "lucide-react": "^1.74.0",
+    "next-themes": "^0.4.6",
+    "radix-ui": "^1.8.1",
+    "react": "^18.2.0",
+    "react-dom": "^18.2.0",
+    "react-router-dom": "^6.30.6",
+    "recharts": "^3.8.0",
+    "sharedLogic": "0.0.0-unspecified",
+    "sonner": "^2.0.8",
+    "tailwind-merge": "^3.7.0",
+    "vaul": "^1.1.2"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/react": "^18.2.0",
+    "@types/react-dom": "^18.2.0",
+    "@vitejs/plugin-react": "^4.0.0",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^5.0.2",
+    "vite": "^7.1.6"
+  }
+}

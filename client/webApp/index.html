@@ -1,0 +1,78 @@
+
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>STUVVION Facturación</title>
+
+    <meta name="color-scheme" content="light dark">
+    <meta name="theme-color" content="#17191f">
+
+    <!-- Favicons -->
+    <link rel="icon" href="/brand/favicon.ico" sizes="any">
+    <link rel="icon" type="image/png" sizes="16x16" href="/brand/favicon-16x16.png">
+    <link rel="icon" type="image/png" sizes="32x32" href="/brand/favicon-32x32.png">
+
+    <!-- Apple -->
+    <link rel="apple-touch-icon" href="/brand/apple-touch-icon.png">
+
+    <!-- Android / PWA -->
+    <link rel="manifest" href="/brand/site.webmanifest">
+    <link rel="icon" type="image/png" sizes="192x192" href="/brand/android-chrome-192x192.png">
+
+    <style>
+        html, body {
+            margin: 0;
+            min-height: 100%;
+        }
+
+        #root > svg:only-child {
+            display: block;
+            margin: 40vh auto 0;
+        }
+    </style>
+</head>
+<body>
+<div id="root">
+    <svg
+            xmlns="http://www.w3.org/2000/svg"
+            width="40"
+            height="40"
+            viewBox="0 0 50 50"
+            role="presentation"
+    >
+        <circle
+                cx="25"
+                cy="25"
+                r="20"
+                stroke="#ccc"
+                stroke-width="4"
+                fill="none"
+        />
+        <circle
+                cx="25"
+                cy="25"
+                r="20"
+                stroke="#333"
+                stroke-width="4"
+                fill="none"
+                stroke-linecap="round"
+                stroke-dasharray="90 125"
+        >
+            <animateTransform
+                    attributeName="transform"
+                    type="rotate"
+                    from="0 25 25"
+                    to="360 25 25"
+                    dur="1s"
+                    repeatCount="indefinite"
+            />
+        </circle>
+    </svg>
+</div>
+
+<script type="module" src="/src/index.tsx"></script>
+</body>
+</html>

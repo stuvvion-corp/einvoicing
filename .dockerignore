@@ -12,3 +12,4 @@ docker-compose*.yml
 .env*
 *.log
 .DS_Store
+client
