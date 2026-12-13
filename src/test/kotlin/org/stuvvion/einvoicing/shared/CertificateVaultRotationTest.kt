@@ -20,7 +20,7 @@ class CertificateVaultRotationTest {
 
     private val org = UUID.randomUUID(); private val iss = UUID.randomUUID()
 
-    @Test fun `sella y abre; el AAD liga org y emisor`() {
+    @Test fun `sella y abre, el AAD liga org y emisor`() {
         val v = vault(1, key(1)); val s = v.seal("secreto".toByteArray(), org, iss)
         assertEquals("secreto", String(v.open(s, org, iss)))
         assertThrows(Exception::class.java) { v.open(s, UUID.randomUUID(), iss) }

@@ -11,7 +11,7 @@ internal object RegistryJson {
     private fun yesNo(s: String?): Boolean? = when (s?.trim()?.uppercase()) { "SI", "S", "SÍ", "TRUE" -> true; "NO", "N", "FALSE" -> false; else -> null }
 
     fun establishments(n: JsonNode?): List<TaxpayerEstablishment> =
-        n?.takeIf { it.isArray }?.map { e ->
+        n?.takeIf { it.isArray }?.let { arr -> (0 until arr.size()).map { arr.get(it) } }?.map { e ->
             TaxpayerEstablishment(
                 code = (e.text("numeroEstablecimiento") ?: e.text("codigo") ?: "").padStart(3, '0'),
                 tradeName = e.text("nombreFantasiaComercial"),
@@ -19,7 +19,7 @@ internal object RegistryJson {
                 isHeadquarters = e.text("tipoEstablecimiento")?.uppercase()?.startsWith("MAT") == true || e.path("matriz").asString("").uppercase() == "SI",
                 active = (e.text("estado") ?: "ABIERTO").uppercase().let { it.startsWith("ABI") || it == "ACTIVO" },
             )
-        }.orEmpty()
+        } ?: emptyList()
 
     fun taxpayer(root: JsonNode, ruc: String, est: List<TaxpayerEstablishment>, source: String): Taxpayer? {
         val name = root.text("razonSocial") ?: return null

@@ -38,3 +38,10 @@ Pendiente: servicio/endpoints de emisión Chile, validación XSD/SII, notas de c
 ## Estado 2026-11-30 (entrega 2)
 Hecho (escrito, sin compilar): comprobantes EC completos, anulación, RBAC, auditoría, rotación de vault, escáner de secretos.
 Pendiente: compilar y ejecutar tests; Chile 56/61/52 y emisión CL; validar contra XSD del SII (`schema_dte.zip`) y certificación `maullin`; contrastar normas SRI con el texto oficial; políticas ISO organizacionales; SAST/SCA en CI.
+
+
+## Estado 2026-12-13 (verificado con ejecución)
+- `./gradlew test -PjavaVersion=21`: **84/84** OK. `./gradlew integrationTest`: E2E con PostgreSQL 17 (Testcontainers) OK: alta emisor/establecimiento/punto, carga P12, emisión idempotente, firma XAdES verificada, RECIBIDA → AUTORIZADO (SRI simulado), RBAC y aislamiento por tenant, avisos de caducidad.
+- Corregido: 43 errores de compilación (declaraciones duplicadas, API Spring 7/Jackson 3/R2DBC), falta de `dss-utils-apache-commons` (la firma fallaba en runtime), falta de `spring-boot-starter-webclient` (el contexto no arrancaba), workers arrancando antes de Flyway, DOCTYPE externo en `xmldsig-core-schema.xsd` (XSD no validaba).
+- Firma alineada al perfil de la ficha SRI (ver docs/12) + verificación JSR-105 antes del envío.
+- Pendiente real: validar contra **celcer** con un P12 real (red de la sesión no alcanza al SRI); contrato Uanataca/Namirial (docs/25); JDK 25 en CI (se probó con 21 vía `-PjavaVersion=21`).

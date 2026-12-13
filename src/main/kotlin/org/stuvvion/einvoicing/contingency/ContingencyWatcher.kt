@@ -1,6 +1,7 @@
 package org.stuvvion.einvoicing.contingency
 
-import jakarta.annotation.PostConstruct
+import org.springframework.boot.context.event.ApplicationReadyEvent
+import org.springframework.context.event.EventListener
 import jakarta.annotation.PreDestroy
 import kotlinx.coroutines.*
 import org.slf4j.LoggerFactory
@@ -28,7 +29,8 @@ class ContingencyWatcher(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val alerted = mutableSetOf<Long>()
 
-    @PostConstruct
+    /** Arranca tras ApplicationReadyEvent: Flyway ya migró el esquema (evita BadSqlGrammar al iniciar). */
+    @EventListener(ApplicationReadyEvent::class)
     fun start() {
         monitor.onRecovery {
             scope.launch {

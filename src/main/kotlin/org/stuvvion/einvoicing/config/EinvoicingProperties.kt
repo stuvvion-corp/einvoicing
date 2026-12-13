@@ -15,14 +15,10 @@ data class EinvoicingProperties(
     val chile: Chile = Chile(),
     val taxpayer: Taxpayer = Taxpayer(),
     val session: Session = Session(),
+    val certificates: Certificates = Certificates(),
 ) {
-    /** Autocompletado por RUC/cédula (Taxo y catastro SRI). */
-    data class Taxpayer(val taxo: Taxo = Taxo(), val sri: SriCatastro = SriCatastro(), val perMinute: Int = 30) {
-        data class Taxo(val baseUrl: String = "https://api.taxo.ws", val apiKey: String = "", val timeoutMs: Long = 6000)
-        data class SriCatastro(val enabled: Boolean = false, val baseUrl: String = "https://srienlinea.sri.gob.ec", val timeoutMs: Long = 6000)
-    }
-    /** Sesión web posterior al SSO de Management. */
-    data class Session(val cookieName: String = "STUVFACT_SESSION", val ttlHours: Long = 8, val secureCookie: Boolean = true)
+    /** Avisos de caducidad del certificado de firma (días antes; 0 = ya vencido se avisa siempre). */
+    data class Certificates(val alertDays: List<Int> = listOf(30, 15, 7, 1), val watchIntervalMinutes: Long = 360)
     /** Proveedor del sistema (Anexo 26 ficha SRI v2.34). Obligatorio. */
     data class Provider(
         val ruc: String, val legalName: String, val tradeName: String? = null, val address: String? = null,

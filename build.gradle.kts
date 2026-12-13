@@ -20,6 +20,7 @@ repositories { mavenCentral() }
 
 dependencies {
     implementation(libs.boot.webflux)
+    implementation(libs.boot.webclient)
     implementation(libs.boot.validation)
     implementation(libs.boot.security)
     implementation(libs.boot.oauth2.resource.server)   // valida tokens de Management por JWKS; NO hay login propio
@@ -53,6 +54,7 @@ dependencies {
     testImplementation(libs.testcontainers.postgresql)
     testImplementation(libs.testcontainers.junit)
     testImplementation(libs.archunit.junit5)
+    testImplementation(libs.bcpkix)
     testRuntimeOnly(libs.junit.platform.launcher)
 }
 
