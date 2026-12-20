@@ -16,7 +16,10 @@ data class EinvoicingProperties(
     val taxpayer: Taxpayer = Taxpayer(),
     val session: Session = Session(),
     val certificates: Certificates = Certificates(),
+    val mail: Mail = Mail(),
 ) {
+    /** Correo saliente (Resend). Vacío = el envío de códigos falla de forma explícita. */
+    data class Mail(val resendApiKey: String = "", val from: String = "", val apiUrl: String = "https://api.resend.com")
     /** Avisos de caducidad del certificado de firma (días antes; 0 = ya vencido se avisa siempre). */
     data class Certificates(val alertDays: List<Int> = listOf(30, 15, 7, 1), val watchIntervalMinutes: Long = 360)
     /** Proveedor del sistema (Anexo 26 ficha SRI v2.34). Obligatorio. */
