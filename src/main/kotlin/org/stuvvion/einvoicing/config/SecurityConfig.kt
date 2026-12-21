@@ -49,8 +49,14 @@ class SecurityConfig(private val props: EinvoicingProperties) {
     @Bean
     fun jwtDecoder(@org.springframework.beans.factory.annotation.Value("\${spring.security.oauth2.resourceserver.jwt.jwk-set-uri}") jwks: String): ReactiveJwtDecoder {
         val decoder = NimbusReactiveJwtDecoder.withJwkSetUri(jwks).build()
+        // Management emite iss como texto plano (p. ej. "stuvvion-management-tenant"), no como URL: el conversor por defecto lo rechaza (500).
+        decoder.setClaimSetConverter(
+            org.springframework.security.oauth2.jwt.MappedJwtClaimSetConverter.withDefaults(
+                mapOf("iss" to org.springframework.core.convert.converter.Converter<Any, Any> { it.toString() }),
+            ),
+        )
         val issuer = OAuth2TokenValidator<Jwt> { jwt ->
-            if (jwt.issuer?.toString() in props.security.allowedIssuers) OAuth2TokenValidatorResult.success()
+            if (jwt.getClaimAsString("iss") in props.security.allowedIssuers) OAuth2TokenValidatorResult.success()
             else OAuth2TokenValidatorResult.failure(OAuth2Error("invalid_token", "issuer no permitido", null))
         }
         val audience = OAuth2TokenValidator<Jwt> { jwt ->
