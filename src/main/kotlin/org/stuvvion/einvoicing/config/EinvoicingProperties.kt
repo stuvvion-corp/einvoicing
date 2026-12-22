@@ -17,7 +17,10 @@ data class EinvoicingProperties(
     val session: Session = Session(),
     val certificates: Certificates = Certificates(),
     val mail: Mail = Mail(),
+    val observability: Observability = Observability(),
 ) {
+    /** Registros de peticiones y webhooks. 60 días permiten comparar 30 días con los 30 anteriores. */
+    data class Observability(val retentionDays: Long = 60, val flushIntervalMs: Long = 2000)
     /** Correo saliente (Resend). Vacío = el envío de códigos falla de forma explícita. */
     data class Mail(val resendApiKey: String = "", val from: String = "", val apiUrl: String = "https://api.resend.com")
     /** Avisos de caducidad del certificado de firma (días antes; 0 = ya vencido se avisa siempre). */

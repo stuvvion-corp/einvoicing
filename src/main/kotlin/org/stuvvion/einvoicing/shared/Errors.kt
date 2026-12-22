@@ -1,5 +1,8 @@
 package org.stuvvion.einvoicing.shared
 
+/** Atributo de la petición con el `code` del error devuelto, para la observabilidad. */
+const val ERROR_CODE_ATTRIBUTE = "einvoicing.errorCode"
+
 /** Errores de negocio sin dependencia de Spring; el adaptador web los traduce a problem+json. */
 sealed class EinvoicingException(message: String, val code: String) : RuntimeException(message)
 

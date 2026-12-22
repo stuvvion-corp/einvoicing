@@ -168,5 +168,65 @@ class EmissionFlowIT {
         val audits = db.sql("SELECT count(*) c FROM einvoicing.audit_log WHERE organization_id = :o AND action = 'CERTIFICATE_EXPIRING'")
             .bind("o", orgA).map { r -> r.get("c", java.lang.Long::class.java)!!.toLong() }.one().block()
         assertEquals(1L, audits)
+
+        observability(owner, member, other, docId)
     }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun json(c: WebTestClient, uri: String) =
+        c.get().uri(uri).exchange().expectStatus().isOk.expectBody(Map::class.java).returnResult().responseBody!! as Map<String, Any?>
+
+    /** Lo que el flujo anterior dejó registrado, visto por su organización y solo por ella. */
+    @Suppress("UNCHECKED_CAST")
+    private fun observability(owner: WebTestClient, member: WebTestClient, other: WebTestClient, docId: String) {
+        val base = "/api/v1/observability"
+        member.get().uri("$base/overview").exchange().expectStatus().isForbidden
+        owner.get().uri("$base/overview?period=1y").exchange().expectStatus().isEqualTo(422)
+
+        // Un rechazo del SRI con texto variable, y una entrega de webhook fallida.
+        fun sql(q: String) = db.sql(q).fetch().rowsUpdated().block()
+        sql("""INSERT INTO einvoicing.fiscal_document SELECT (jsonb_populate_record(d, jsonb_build_object('id', gen_random_uuid(), 'state', 'RETURNED', 'sequential', 900 + n,
+            'access_key', lpad(n::text, 49, '0'), 'idempotency_key', 'x' || n, 'last_error', '35:ARCHIVO NO CUMPLE ESTRUCTURA linea ' || n))).*
+            FROM einvoicing.fiscal_document d, generate_series(1, 2) n WHERE d.id = '$docId'""")
+        sql("""INSERT INTO einvoicing.webhook_delivery (organization_id, endpoint_id, event_id, event_type, document_id, status, duration_ms, created_at)
+            VALUES ('$orgA', gen_random_uuid(), 'evt_1', 'document.authorized', '$docId', 500, 120, now())""")
+
+        var overview = emptyMap<String, Any?>()
+        val deadline = System.currentTimeMillis() + 15_000
+        while (System.currentTimeMillis() < deadline) {
+            overview = json(owner, "$base/overview?period=24h")
+            if (((overview["api"] as Map<String, Any?>)["requests"] as Int) > 5) break
+            Thread.sleep(300)
+        }
+        val documents = overview["documents"] as Map<String, Any?>
+        assertEquals(listOf(3, 1, 2), listOf(documents["total"], documents["authorized"], documents["rejected"]))
+        assertEquals(33.3, documents["authorizationRate"])
+        assertNotNull((overview["authorizationTime"] as Map<String, Any?>)["p50Seconds"])
+        assertEquals(3, (overview["series"] as List<Map<String, Any?>>).sumOf { it["total"] as Int })
+        val rejection = (overview["rejections"] as List<Map<String, Any?>>).single()
+        assertEquals("35" to 2, rejection["code"] to rejection["count"])
+        assertEquals(2, (overview["certificates"] as List<Map<String, Any?>>).single()["daysLeft"])
+        assertEquals(1, (overview["webhooks"] as Map<String, Any?>)["failed"])
+        assertEquals(3, (json(owner, "$base/overview?period=30d&environment=1")["documents"] as Map<String, Any?>)["total"])
+        assertEquals(0, (json(owner, "$base/overview?period=7d&environment=2")["documents"] as Map<String, Any?>)["total"])
+
+        // El 403 del MEMBER al subir el certificado queda con su código; la ruta es el patrón, sin identificadores.
+        val denied = (json(owner, "$base/requests?status=403")["items"] as List<Map<String, Any?>>)
+        assertTrue(denied.any { it["route"] == "/api/v1/issuers/{id}/certificate" && it["errorCode"] == "forbidden" }, denied.toString())
+        val first = json(owner, "$base/requests?limit=2")
+        assertEquals(2, (first["items"] as List<*>).size)
+        val next = json(owner, "$base/requests?limit=2&before=${first["nextBefore"]}")["items"] as List<Map<String, Any?>>
+        assertTrue(next.all { (it["id"] as Int) < (first["nextBefore"] as Int) })
+        assertEquals(1, (json(owner, "$base/webhook-deliveries?failed=true")["items"] as List<*>).size)
+
+        // Otra organización solo ve lo suyo: sus dos 404.
+        assertEquals(setOf(404), (json(other, "$base/requests")["items"] as List<Map<String, Any?>>).map { it["status"] }.toSet())
+        assertEquals(0, (json(other, "$base/overview")["documents"] as Map<String, Any?>)["total"])
+        assertEquals(0, (json(other, "$base/webhook-deliveries")["items"] as List<*>).size)
+
+        kotlinx.coroutines.runBlocking { retention.prune(java.time.Instant.now().plusSeconds(60)) }
+        assertEquals(0, (json(owner, "$base/webhook-deliveries")["items"] as List<*>).size)
+    }
+
+    @Autowired lateinit var retention: org.stuvvion.einvoicing.observability.application.ObservabilityRepository
 }
