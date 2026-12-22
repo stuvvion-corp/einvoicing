@@ -50,3 +50,7 @@ Pendiente: compilar y ejecutar tests; Chile 56/61/52 y emisión CL; validar cont
 - `POST/GET/DELETE /api/v1/webhooks` (solo OWNER): URL https:443 sin credenciales, resolución DNS sin IPs internas (SSRF); el secreto `whsec_…` se devuelve una vez y queda sellado (AES-GCM, AAD org|endpoint).
 - Evento `document.authorized|not_authorized|returned` vía outbox transaccional (reintento con backoff), cabeceras `Stuvfact-Signature: t=…,v1=HMAC-SHA256(secret, "t.body")` y `Stuvfact-Event-Id` (idempotencia del receptor). Migración V8.
 - Verificado: 96/96 `./gradlew test` (incl. ArchUnit); DDL V8 aplicado en PostgreSQL local. NO verificado: entrega HTTP real y repositorio R2DBC contra BD (sin Docker aquí; corre en CI con integrationTest). Limitación: la IP validada puede cambiar entre la validación y la conexión (DNS rebinding) — mitigar con proxy de salida en producción.
+
+## Estado 2026-12-22 — Envío del comprobante por correo
+- Al autorizarse, la outbox (`email.document`) envía al comprador (campoAdicional "Email" del XML firmado) el XML autorizado y el RIDE (HTML) por la API de Resend (`attachments[{filename,content base64}]`, `Idempotency-Key = doc-<id>-authorized`). Sin `RESEND_API_KEY`/`MAIL_FROM` no se envía (no es error). Remitente: el de la plataforma.
+- Verificado: 100/100 `./gradlew test`. NO verificado: envío real a Resend (sin clave). Pendiente: RIDE en PDF (hoy HTML), remitente/dominio por emisor, plantilla por emisor.
