@@ -35,6 +35,8 @@ class WebhookTest {
         provider = EinvoicingProperties.Provider("1790000000001", "X"),
     ))
 
+    private val deliveries = mutableListOf<WebhookDelivery>()
+
     private class MemRepo : WebhookEndpointRepository {
         val rows = mutableListOf<WebhookEndpoint>()
         override suspend fun insert(e: WebhookEndpoint) { rows += e }
@@ -54,7 +56,7 @@ class WebhookTest {
         if (m.name == "findById") d else throw UnsupportedOperationException(m.name)
     } as DocumentRepository
 
-    private fun svc(repo: WebhookEndpointRepository, d: FiscalDocument, sender: WebhookSender) = WebhookService(repo, docs(d), vault, sender, clock, audit)
+    private fun svc(repo: WebhookEndpointRepository, d: FiscalDocument, sender: WebhookSender) = WebhookService(repo, docs(d), vault, sender, clock, audit) { deliveries += it }
 
     @Test fun `la firma es HMAC-SHA256 determinista sobre t y cuerpo`() {
         val s = WebhookSigner.sign("k".toByteArray(), 1700000000, "{}".toByteArray())
@@ -100,7 +102,7 @@ class WebhookTest {
         val eid = UUID.randomUUID()
         repo.insert(WebhookEndpoint(eid, org, "https://93.184.216.34/h", vault.seal("whsec_x".toByteArray(), org, eid), true))
         assertThrows(IllegalStateException::class.java) { runBlocking { s.notifyDocument(org, d.id) } }
-        Unit
+        assertEquals(listOf<Int?>(500), deliveries.map { it.status })
     }
 
     @Test fun `un endpoint a IP privada no recibe nada aunque este registrado`() = runBlocking {
@@ -110,5 +112,7 @@ class WebhookTest {
         repo.insert(WebhookEndpoint(eid, org, "https://10.0.0.5/h", vault.seal("whsec_x".toByteArray(), org, eid), true))
         assertThrows(IllegalStateException::class.java) { runBlocking { s.notifyDocument(org, d.id) } }
         assertEquals(0, hits)
+        assertNull(deliveries.single().status)
+        assertEquals("ValidationException", deliveries.single().error)
     }
 }

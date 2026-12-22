@@ -82,6 +82,9 @@ einvoicing:
     cookie-name: STUVFACT_SESSION
     ttl-hours: 8
     secure-cookie: ${SESSION_COOKIE_SECURE:true}
+  observability:   # registros de peticiones y entregas de webhooks por organización
+    retention-days: ${OBSERVABILITY_RETENTION_DAYS:60}
+    flush-interval-ms: 2000
   outbox:
     poll-interval-ms: 2000
     batch-size: 20
