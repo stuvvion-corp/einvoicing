@@ -21,6 +21,8 @@ flyway-postgresql = { module = "org.flywaydb:flyway-database-postgresql" }
 postgresql-jdbc = { module = "org.postgresql:postgresql" }                                 # solo para Flyway
 r2dbc-postgresql = { module = "org.postgresql:r2dbc-postgresql" }
 caffeine = { module = "com.github.ben-manes.caffeine:caffeine" }
+openhtmltopdf = { module = "com.openhtmltopdf:openhtmltopdf-pdfbox", version = "1.0.10" }   # HTML(XHTML) -> PDF para el RIDE
+zxing = { module = "com.google.zxing:core", version = "3.5.3" }                                # Code128 de la clave de acceso
 micrometer-prometheus = { module = "io.micrometer:micrometer-registry-prometheus" }
 jackson-kotlin = { module = "tools.jackson.module:jackson-module-kotlin" }                # [VERIFICAR] Boot 4 usa Jackson 3
 kotlin-reflect = { module = "org.jetbrains.kotlin:kotlin-reflect" }

@@ -23,6 +23,7 @@ interface ProcessDocumentUseCase {
 
 interface RenderRideUseCase {
     suspend fun render(ctx: org.stuvvion.einvoicing.shared.RequestContext, id: UUID): ByteArray
+    suspend fun renderPdf(ctx: org.stuvvion.einvoicing.shared.RequestContext, id: UUID): ByteArray
 }
 
 interface RetryDocumentUseCase {

@@ -4,4 +4,7 @@ package org.stuvvion.einvoicing.document.application.port.output
 interface RideRenderer {
     /** @param xml XML firmado o `<autorizacion>` devuelto por el SRI. Devuelve HTML UTF-8. */
     fun renderHtml(xml: ByteArray): ByteArray
+
+    /** Igual que [renderHtml] pero en PDF (con código de barras de la clave de acceso). */
+    fun renderPdf(xml: ByteArray): ByteArray
 }

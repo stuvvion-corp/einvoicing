@@ -56,6 +56,10 @@ class InvoiceController(
     suspend fun ride(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: UUID): ByteArray =
         rideUseCase.render(ctx(jwt, null), id)
 
+    @GetMapping("/{id}/ride.pdf", produces = [MediaType.APPLICATION_PDF_VALUE])
+    suspend fun ridePdf(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: UUID): ByteArray =
+        rideUseCase.renderPdf(ctx(jwt, null), id)
+
     private fun ctx(jwt: Jwt, correlation: String?): RequestContext {
         val org = jwt.getClaimAsString("org_id")?.let { runCatching { UUID.fromString(it) }.getOrNull() }
             ?: throw ForbiddenException("el token no pertenece a una organización")

@@ -49,14 +49,14 @@ class DocumentMailServiceTest {
     private fun svc(d: FiscalDocument, xml: ByteArray?, s: DocumentMailSender): DocumentMailService {
         val docs = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(DocumentRepository::class.java)) { _, m, _ -> if (m.name == "findById") d else throw UnsupportedOperationException() } as DocumentRepository
         val arts = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(ArtifactRepository::class.java)) { _, m, _ -> if (m.name == "latest") xml else throw UnsupportedOperationException() } as ArtifactRepository
-        return DocumentMailService(docs, arts, object : RideRenderer { override fun renderHtml(xml: ByteArray) = "<html/>".toByteArray() }, s, BuyerEmailExtractorAdapter())
+        return DocumentMailService(docs, arts, object : RideRenderer { override fun renderHtml(xml: ByteArray) = "<html/>".toByteArray(); override fun renderPdf(xml: ByteArray) = "%PDF-".toByteArray() }, s, BuyerEmailExtractorAdapter())
     }
 
     @Test fun `envia XML y RIDE con clave de idempotencia estable`() = runBlocking {
         val d = doc(DocumentState.AUTHORIZED); val s = Sender(true)
         svc(d, auth(fa("c@d.com")).toByteArray(), s).mailAuthorized(org, d.id)
         assertEquals(1, s.sent.size); assertEquals("c@d.com", s.sent[0].first)
-        assertEquals(listOf("${d.accessKey.value}.xml", "RIDE-${d.accessKey.value}.html"), s.sent[0].second)
+        assertEquals(listOf("${d.accessKey.value}.xml", "RIDE-${d.accessKey.value}.pdf"), s.sent[0].second)
         assertEquals("doc-${d.id}-authorized", s.key)
     }
 
