@@ -13,6 +13,7 @@ import org.stuvvion.einvoicing.document.application.port.output.OutboxRepository
 import org.stuvvion.einvoicing.document.application.port.output.OutboxTopics
 import org.stuvvion.einvoicing.document.application.port.output.UsageReporter
 import org.stuvvion.einvoicing.document.application.port.output.WebhookNotifier
+import org.stuvvion.einvoicing.document.application.port.output.DocumentMailer
 import java.time.Clock
 import java.time.Instant
 import kotlin.math.min
@@ -28,6 +29,7 @@ class DocumentWorker(
     private val outbox: OutboxRepository,
     private val usage: UsageReporter,
     private val webhooks: WebhookNotifier,
+    private val mailer: DocumentMailer,
     private val props: EinvoicingProperties,
     private val clock: Clock,
 ) {
@@ -50,6 +52,7 @@ class DocumentWorker(
                             when (item.topic) {
                                 OutboxTopics.USAGE_REPORT -> usage.reportAuthorized(item.organizationId, item.aggregateId)
                                 OutboxTopics.WEBHOOK_DOCUMENT -> webhooks.notifyDocument(item.organizationId, item.aggregateId)
+                                OutboxTopics.EMAIL_DOCUMENT -> mailer.mailAuthorized(item.organizationId, item.aggregateId)
                                 else -> log.warn("topic de outbox desconocido: {}", item.topic)
                             }
                             outbox.markDone(item.id)

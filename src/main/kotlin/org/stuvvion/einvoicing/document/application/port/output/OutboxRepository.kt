@@ -12,7 +12,20 @@ interface OutboxRepository {
     suspend fun markFailed(id: Long, error: String, retryAt: Instant)
 }
 
-object OutboxTopics { const val USAGE_REPORT = "usage.report"; const val WEBHOOK_DOCUMENT = "webhook.document" }
+object OutboxTopics { const val USAGE_REPORT = "usage.report"; const val WEBHOOK_DOCUMENT = "webhook.document"; const val EMAIL_DOCUMENT = "email.document" }
 
 /** Notificación a sistemas del cliente (webhooks). Lanza si algún destino falla, para que la outbox reintente con backoff. */
 interface WebhookNotifier { suspend fun notifyDocument(org: java.util.UUID, documentId: java.util.UUID) }
+
+/** Envío del comprobante autorizado al comprador. No hace nada si no hay correo o el correo no está configurado; lanza ante fallo transitorio. */
+interface DocumentMailer { suspend fun mailAuthorized(org: java.util.UUID, documentId: java.util.UUID) }
+
+class MailAttachment(val filename: String, val content: ByteArray)
+interface DocumentMailSender {
+    val configured: Boolean
+    /** @param idempotencyKey evita duplicados si la outbox reintenta tras un fallo ambiguo. */
+    suspend fun send(to: String, subject: String, html: String, text: String, attachments: List<MailAttachment>, idempotencyKey: String)
+}
+
+/** Obtiene el correo del comprador desde el XML (comprobante o respuesta de autorización). */
+fun interface BuyerEmailExtractor { fun extract(xml: ByteArray): String? }

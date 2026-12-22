@@ -132,6 +132,7 @@ class ProcessDocumentService(
             if (documents.updateState(updated, doc.version)) {
                 events.append(doc.organizationId, doc.id, "AUTHORIZED", doc.state, AUTHORIZED)
                 outbox.enqueue(doc.organizationId, OutboxTopics.WEBHOOK_DOCUMENT, doc.id)
+                outbox.enqueue(doc.organizationId, OutboxTopics.EMAIL_DOCUMENT, doc.id)
             }
         }
         // Reporte de consumo FUERA de la transacción: un fallo de Management no revierte una autorización ya obtenida.
