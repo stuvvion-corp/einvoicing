@@ -1,7 +1,5 @@
 package org.stuvvion.einvoicing.document.adapter
 
-import org.stuvvion.einvoicing.shared.ValidationException
-import org.stuvvion.einvoicing.document.domain.service.InvoiceValidator
 import org.stuvvion.einvoicing.document.adapter.output.xml.InvoiceXmlBuilderAdapter
 import org.stuvvion.einvoicing.document.adapter.output.xml.XsdValidatorAdapter
 import org.stuvvion.einvoicing.document.domain.model.*
@@ -13,6 +11,9 @@ import java.time.Instant
 import java.time.LocalDate
 import java.util.UUID
 import kotlin.test.Test
+import org.junit.jupiter.api.assertThrows
+import org.stuvvion.einvoicing.shared.ValidationException
+import org.stuvvion.einvoicing.document.domain.service.InvoiceValidator
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
@@ -57,7 +58,7 @@ class InvoiceXmlGoldenTest {
 
     @Test fun `el cliente no puede suplantar RUC Proveedor`() {
         val d = data.copy(additionalInfo = mapOf("ruc proveedor" to "9999999999999"))
-        kotlin.test.assertFailsWith<ValidationException> {
+        assertThrows<ValidationException> {
             InvoiceValidator.validate(d, InvoiceCalculator.calculate(d))
         }
     }

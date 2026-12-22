@@ -1,7 +1,6 @@
 package org.stuvvion.einvoicing.document.adapter.output.persistence
 
 import io.r2dbc.spi.Readable
-import io.r2dbc.spi.Row
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.reactive.asFlow
 import kotlinx.coroutines.reactor.awaitSingle

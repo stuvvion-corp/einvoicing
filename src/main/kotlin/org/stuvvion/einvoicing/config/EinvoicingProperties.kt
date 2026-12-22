@@ -15,12 +15,13 @@ data class EinvoicingProperties(
     val chile: Chile = Chile(),
     val taxpayer: Taxpayer = Taxpayer(),
     val session: Session = Session(),
+    val certificates: Certificates = Certificates(),
+    val mail: Mail = Mail(),
 ) {
-    /** Autocompletado por RUC/cédula (Taxo y catastro SRI). */
-    data class Taxpayer(val taxo: Taxo = Taxo(), val sri: SriCatastro = SriCatastro(), val perMinute: Int = 30) {
-        data class Taxo(val baseUrl: String = "https://api.taxo.ws", val apiKey: String = "", val timeoutMs: Long = 6000)
-        data class SriCatastro(val enabled: Boolean = false, val baseUrl: String = "https://srienlinea.sri.gob.ec", val timeoutMs: Long = 6000)
-    }
+    /** Correo saliente (Resend). Vacío = el envío de códigos falla de forma explícita. */
+    data class Mail(val resendApiKey: String = "", val from: String = "", val apiUrl: String = "https://api.resend.com")
+    /** Avisos de caducidad del certificado de firma (días antes; 0 = ya vencido se avisa siempre). */
+    data class Certificates(val alertDays: List<Int> = listOf(30, 15, 7, 1), val watchIntervalMinutes: Long = 360)
     /** Proveedor del sistema (Anexo 26 ficha SRI v2.34). Obligatorio. */
     data class Provider(
         val ruc: String, val legalName: String, val tradeName: String? = null, val address: String? = null,
@@ -39,6 +40,10 @@ data class EinvoicingProperties(
         val seedPath: String = "/DTEWS/CrSeed.jws", val tokenPath: String = "/DTEWS/GetTokenFromSeed.jws",
         val statusPath: String = "/DTEWS/QueryEstUp.jws",
     )
+    data class Taxpayer(val taxo: Taxo = Taxo(), val sri: SriCatastro = SriCatastro(), val perMinute: Int = 30) {
+        data class Taxo(val baseUrl: String = "https://api.taxo.ws", val apiKey: String = "", val timeoutMs: Long = 6000)
+        data class SriCatastro(val enabled: Boolean = false, val baseUrl: String = "https://srienlinea.sri.gob.ec", val timeoutMs: Long = 6000)
+    }
     data class Session(val cookieName: String = "STUVFACT_SESSION", val ttlHours: Long = 8, val secureCookie: Boolean = true, val allowedOrigins: List<String> = emptyList())
     data class Security(val audience: String, val allowedIssuers: List<String>)
     data class Management(

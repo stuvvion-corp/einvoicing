@@ -1,14 +1,32 @@
-FROM eclipse-temurin:25-jdk AS build
+# syntax=docker/dockerfile:1.7
+# JDK como argumento de build:  docker build --build-arg JAVA_VERSION=25 .
+ARG JAVA_VERSION=25
+# ---- build ----
+FROM --platform=$BUILDPLATFORM eclipse-temurin:${JAVA_VERSION}-jdk AS build
+# La imagen base define ENV JAVA_VERSION=jdk-<versión completa>; el build de Gradle espera un número.
+ARG JAVA_VERSION
+ENV JAVA_VERSION=${JAVA_VERSION}
 WORKDIR /src
-COPY . .
-COPY --from=web /src/main/resources/static ./src/main/resources/static
-RUN ./gradlew --no-daemon bootJar -x test
+COPY gradlew settings.gradle.kts build.gradle.kts ./
+COPY gradle gradle
+RUN chmod +x gradlew
+# Capa de dependencias cacheable
+RUN --mount=type=cache,target=/root/.gradle ./gradlew --no-daemon -q dependencies > /dev/null || true
+COPY src src
+RUN --mount=type=cache,target=/root/.gradle ./gradlew --no-daemon bootJar -x test \
+ && java -Djarmode=tools -jar build/libs/einvoicing.jar extract --layers --launcher --destination /extracted
 
-FROM eclipse-temurin:25-jre
-RUN useradd -r -u 10001 spring
-USER spring
+# ---- runtime ----
+FROM eclipse-temurin:${JAVA_VERSION}-jre
+RUN apt-get update && apt-get install -y --no-install-recommends curl tini \
+ && rm -rf /var/lib/apt/lists/* \
+ && groupadd --system --gid 10001 app && useradd --system --uid 10001 --gid app --no-create-home app
 WORKDIR /app
-COPY --from=build /src/build/libs/einvoicing.jar app.jar
+COPY --from=build --chown=app:app /extracted/dependencies/ ./
+COPY --from=build --chown=app:app /extracted/spring-boot-loader/ ./
+COPY --from=build --chown=app:app /extracted/snapshot-dependencies/ ./
+COPY --from=build --chown=app:app /extracted/application/ ./
+USER 10001:10001
 EXPOSE 8080
-HEALTHCHECK --interval=30s --timeout=3s CMD wget -qO- http://127.0.0.1:8080/actuator/health || exit 1
-ENTRYPOINT ["java","-XX:MaxRAMPercentage=75","-XX:+ExitOnOutOfMemoryError","-jar","app.jar"]
+HEALTHCHECK --interval=30s --timeout=3s --start-period=60s CMD curl -fsS http://127.0.0.1:8080/actuator/health || exit 1
+ENTRYPOINT ["/usr/bin/tini","--","java","-XX:MaxRAMPercentage=75","-XX:+ExitOnOutOfMemoryError","org.springframework.boot.loader.launch.JarLauncher"]

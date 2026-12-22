@@ -16,6 +16,12 @@ spring:
 server.port: ${SERVER_PORT:8080}
 
 einvoicing:
+  mail:
+    resend-api-key: ${RESEND_API_KEY:}
+    from: ${MAIL_FROM:}
+  certificates:   # avisos de caducidad del certificado de firma (docs/25)
+    alert-days: ${CERT_ALERT_DAYS:30,15,7,1}
+    watch-interval-minutes: ${CERT_WATCH_INTERVAL_MINUTES:360}
   provider:   # Anexo 26 ficha SRI v2.34: datos del proveedor del sistema (OBLIGATORIO; sin ruc el arranque falla)
     ruc: ${PROVIDER_RUC}
     legal-name: ${PROVIDER_LEGAL_NAME}

@@ -1,6 +1,7 @@
 package org.stuvvion.einvoicing.issuer.adapter.output
 
 import org.stuvvion.einvoicing.shared.NotFoundException
+import org.stuvvion.einvoicing.shared.ConflictException
 import kotlinx.coroutines.reactor.awaitSingle
 import kotlinx.coroutines.reactor.awaitSingleOrNull
 import org.springframework.dao.DuplicateKeyException
@@ -10,7 +11,6 @@ import org.springframework.transaction.reactive.TransactionalOperator
 import org.springframework.transaction.reactive.executeAndAwait
 import org.stuvvion.einvoicing.document.adapter.output.vault.CertificateVault
 import org.stuvvion.einvoicing.issuer.application.*
-import org.stuvvion.einvoicing.shared.ConflictException
 import org.stuvvion.einvoicing.shared.crypto.CertificateMetadata
 import org.stuvvion.einvoicing.shared.crypto.Pkcs12Support
 import java.time.Clock

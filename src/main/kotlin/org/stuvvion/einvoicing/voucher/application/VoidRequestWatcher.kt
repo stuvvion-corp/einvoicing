@@ -1,6 +1,7 @@
 package org.stuvvion.einvoicing.voucher.application
 
-import jakarta.annotation.PostConstruct
+import org.springframework.boot.context.event.ApplicationReadyEvent
+import org.springframework.context.event.EventListener
 import jakarta.annotation.PreDestroy
 import kotlinx.coroutines.*
 import org.slf4j.LoggerFactory
@@ -26,7 +27,7 @@ class VoidRequestWatcher(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val zone = ZoneId.of("America/Guayaquil")
 
-    @PostConstruct fun start() {
+    @EventListener(ApplicationReadyEvent::class) fun start() { // tras migrar Flyway
         scope.launch {
             while (isActive) {
                 try { runOnce() } catch (e: CancellationException) { throw e } catch (e: Exception) { log.warn("void watcher: {}", e.javaClass.simpleName) }
