@@ -54,3 +54,7 @@ Pendiente: compilar y ejecutar tests; Chile 56/61/52 y emisión CL; validar cont
 ## Estado 2026-12-22 — Envío del comprobante por correo
 - Al autorizarse, la outbox (`email.document`) envía al comprador (campoAdicional "Email" del XML firmado) el XML autorizado y el RIDE (HTML) por la API de Resend (`attachments[{filename,content base64}]`, `Idempotency-Key = doc-<id>-authorized`). Sin `RESEND_API_KEY`/`MAIL_FROM` no se envía (no es error). Remitente: el de la plataforma.
 - Verificado: 100/100 `./gradlew test`. NO verificado: envío real a Resend (sin clave). Pendiente: RIDE en PDF (hoy HTML), remitente/dominio por emisor, plantilla por emisor.
+
+## Estado 2026-12-22 — RIDE en PDF con código de barras
+- `GET /api/v1/invoices/{id}/ride.pdf` (OpenHTMLtoPDF sobre el RIDE XHTML) con Code 128 de la clave de acceso (zxing); el correo adjunta el PDF y cae a HTML si el render falla.
+- Verificado: 103/103 `./gradlew test -PjavaVersion=21`; el código de barras generado se decodifica de vuelta a la clave exacta. NO verificado: aceptación visual contra el formato RIDE del SRI por un contador, ni envío real por Resend.

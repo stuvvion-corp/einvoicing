@@ -34,6 +34,8 @@ dependencies {
     runtimeOnly(libs.postgresql.jdbc)
 
     implementation(libs.caffeine)
+    implementation(libs.openhtmltopdf)
+    implementation(libs.zxing)
     implementation(libs.jackson.kotlin)
     implementation(libs.kotlin.reflect)
     implementation(libs.reactor.kotlin)

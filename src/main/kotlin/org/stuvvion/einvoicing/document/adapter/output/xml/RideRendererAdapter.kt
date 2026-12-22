@@ -8,7 +8,7 @@ import org.w3c.dom.Element
 
 /**
  * RIDE en HTML (imprimible/convertible a PDF por el cliente). Incluye de forma visible los datos del proveedor
- * del sistema de facturación (Anexo 26, ficha SRI v2.34, ejemplo de formato RIDE). Sin código de barras todavía (PENDIENTE).
+ * del sistema de facturación (Anexo 26, ficha SRI v2.34, ejemplo de formato RIDE). Incluye código de barras Code 128 de la clave de acceso (formato RIDE del SRI) y salida PDF; el HTML es XHTML bien formado.
  * Todo texto proviene del XML y se escapa: el XML es entrada no confiable.
  */
 @Component
@@ -28,22 +28,23 @@ class RideRendererAdapter(private val provider: ProviderInfo) : RideRenderer {
         val rucProv = additional(root, ProviderInfo.FIELD_NAME) ?: provider.ruc
 
         val sb = StringBuilder(8192)
-        sb.append("<!DOCTYPE html><html lang=\"es\"><head><meta charset=\"utf-8\"><title>RIDE ")
+        sb.append("<!DOCTYPE html><html lang=\"es\" xmlns=\"http://www.w3.org/1999/xhtml\"><head><meta charset=\"utf-8\"/><title>RIDE ")
             .append(e(tx(infoT, "estab"))).append('-').append(e(tx(infoT, "ptoEmi"))).append('-').append(e(tx(infoT, "secuencial")))
             .append("</title><style>body{font:12px Arial,sans-serif;margin:24px;color:#111}table{border-collapse:collapse;width:100%}")
             .append("td,th{border:1px solid #999;padding:4px;text-align:left}.r{text-align:right}.box{border:1px solid #999;padding:8px;margin-bottom:8px}")
             .append(".prov{background:#f3f3f3}.warn{color:#a00;font-weight:bold}</style></head><body>")
-        sb.append("<div class=\"box\"><b>").append(e(tx(infoT, "razonSocial"))).append("</b><br>RUC: ").append(e(tx(infoT, "ruc")))
-            .append("<br>Dir. Matriz: ").append(e(tx(infoT, "dirMatriz"))).append("</div>")
+        sb.append("<div class=\"box\"><b>").append(e(tx(infoT, "razonSocial"))).append("</b><br/>RUC: ").append(e(tx(infoT, "ruc")))
+            .append("<br/>Dir. Matriz: ").append(e(tx(infoT, "dirMatriz"))).append("</div>")
         sb.append("<div class=\"box\"><b>FACTURA</b> No. ").append(e(tx(infoT, "estab"))).append('-').append(e(tx(infoT, "ptoEmi")))
             .append('-').append(e(tx(infoT, "secuencial")))
-            .append("<br>Ambiente: ").append(if (tx(infoT, "ambiente") == "2") "PRODUCCIÓN" else "PRUEBAS")
-            .append("<br>Clave de acceso: ").append(e(tx(infoT, "claveAcceso")))
-        if (authNumber != null) sb.append("<br>Número de autorización: ").append(e(authNumber)).append("<br>Fecha de autorización: ").append(e(authDate ?: ""))
-        else sb.append("<br><span class=\"warn\">COMPROBANTE NO AUTORIZADO TODAVÍA — este RIDE no tiene validez tributaria hasta su autorización</span>")
+            .append("<br/>Ambiente: ").append(if (tx(infoT, "ambiente") == "2") "PRODUCCIÓN" else "PRUEBAS")
+            .append("<br/>Clave de acceso: ").append(e(tx(infoT, "claveAcceso")))
+        barcode(tx(infoT, "claveAcceso"))?.let { sb.append("<br/><img alt=\"Código de barras de la clave de acceso\" style=\"height:40px;width:420px\" src=\"data:image/png;base64,").append(it).append("\"/>") }
+        if (authNumber != null) sb.append("<br/>Número de autorización: ").append(e(authNumber)).append("<br/>Fecha de autorización: ").append(e(authDate ?: ""))
+        else sb.append("<br/><span class=\"warn\">COMPROBANTE NO AUTORIZADO TODAVÍA — este RIDE no tiene validez tributaria hasta su autorización</span>")
         sb.append("</div>")
         sb.append("<div class=\"box\">Fecha de emisión: ").append(e(tx(infoF, "fechaEmision")))
-            .append("<br>Cliente: ").append(e(tx(infoF, "razonSocialComprador"))).append(" — ").append(e(tx(infoF, "identificacionComprador"))).append("</div>")
+            .append("<br/>Cliente: ").append(e(tx(infoF, "razonSocialComprador"))).append(" — ").append(e(tx(infoF, "identificacionComprador"))).append("</div>")
         sb.append("<table><tr><th>Código</th><th>Descripción</th><th class=\"r\">Cant.</th><th class=\"r\">P. Unit.</th><th class=\"r\">Desc.</th><th class=\"r\">Total</th></tr>")
         elements(child(root, "detalles"), "detalle").forEach { d ->
             sb.append("<tr><td>").append(e(tx(d, "codigoPrincipal"))).append("</td><td>").append(e(tx(d, "descripcion")))
@@ -59,18 +60,36 @@ class RideRendererAdapter(private val provider: ProviderInfo) : RideRenderer {
         val extras = elements(child(root, "infoAdicional"), "campoAdicional").filter { it.getAttribute("nombre") != ProviderInfo.FIELD_NAME }
         if (extras.isNotEmpty()) {
             sb.append("<div class=\"box\"><b>Información adicional</b>")
-            extras.forEach { sb.append("<br>").append(e(it.getAttribute("nombre"))).append(": ").append(e(it.textContent)) }
+            extras.forEach { sb.append("<br/>").append(e(it.getAttribute("nombre"))).append(": ").append(e(it.textContent)) }
             sb.append("</div>")
         }
         // Datos del proveedor del sistema (normativa SRI, Anexo 26)
-        sb.append("<div class=\"box prov\"><b>Proveedor del sistema de facturación electrónica</b><br>")
+        sb.append("<div class=\"box prov\"><b>Proveedor del sistema de facturación electrónica</b><br/>")
             .append(e(provider.softwareName)).append(" — ").append(e(provider.legalName))
-            .append("<br><b>RUC Proveedor:</b> ").append(e(rucProv))
-        provider.address?.let { sb.append("<br>").append(e(it)) }
-        provider.email?.let { sb.append("<br>").append(e(it)) }
+            .append("<br/><b>RUC Proveedor:</b> ").append(e(rucProv))
+        provider.address?.let { sb.append("<br/>").append(e(it)) }
+        provider.email?.let { sb.append("<br/>").append(e(it)) }
         provider.phone?.let { sb.append(" · ").append(e(it)) }
         sb.append("</div></body></html>")
         return sb.toString().toByteArray(Charsets.UTF_8)
+    }
+
+    /** PDF del RIDE: mismo XHTML renderizado con OpenHTMLtoPDF. Sin acceso a red ni a archivos: todo el contenido es el documento. */
+    override fun renderPdf(xml: ByteArray): ByteArray {
+        val html = String(renderHtml(xml), Charsets.UTF_8)
+        return java.io.ByteArrayOutputStream().use { out ->
+            com.openhtmltopdf.pdfboxout.PdfRendererBuilder().useFastMode().withHtmlContent(html, null).toStream(out).run()
+            out.toByteArray()
+        }
+    }
+
+    /** Code 128 de la clave de acceso (49 dígitos). Si la clave no es numérica de 49 dígitos no se dibuja (nunca se codifica texto arbitrario). */
+    private fun barcode(key: String): String? {
+        if (!Regex("^[0-9]{49}$").matches(key)) return null
+        val m = com.google.zxing.oned.Code128Writer().encode(key, com.google.zxing.BarcodeFormat.CODE_128, 0, 1)
+        val img = java.awt.image.BufferedImage(m.width * 2, 60, java.awt.image.BufferedImage.TYPE_BYTE_BINARY)
+        for (x in 0 until img.width) for (y in 0 until img.height) img.setRGB(x, y, if (m[x / 2, 0]) 0x000000 else 0xFFFFFF)
+        return java.io.ByteArrayOutputStream().use { o -> javax.imageio.ImageIO.write(img, "png", o); java.util.Base64.getEncoder().encodeToString(o.toByteArray()) }
     }
 
     private fun child(p: Element?, name: String): Element? {

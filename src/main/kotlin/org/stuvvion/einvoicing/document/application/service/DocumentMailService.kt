@@ -27,8 +27,12 @@ class DocumentMailService(
         val html = "<p>Se adjunta su comprobante electrónico autorizado por el SRI.</p><p>N.º de autorización: ${esc(d.authorizationNumber ?: "-")}<br>Clave de acceso: $key</p>"
         val text = "Se adjunta su comprobante electrónico autorizado por el SRI. N.º de autorización: ${d.authorizationNumber ?: "-"}. Clave de acceso: $key."
         sender.send(to, "Comprobante electrónico ${d.type.name} autorizado", html, text,
-            listOf(MailAttachment("$key.xml", xml), MailAttachment("RIDE-$key.html", ride.renderHtml(xml))), "doc-$documentId-authorized")
+            listOf(MailAttachment("$key.xml", xml), rideAttachment(key, xml)), "doc-$documentId-authorized")
     }
+
+    /** PDF con código de barras; si el render PDF falla, el correo no se pierde: se adjunta el RIDE en HTML. */
+    private fun rideAttachment(key: String, xml: ByteArray): MailAttachment =
+        runCatching { MailAttachment("RIDE-$key.pdf", ride.renderPdf(xml)) }.getOrElse { MailAttachment("RIDE-$key.html", ride.renderHtml(xml)) }
 
     private fun esc(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 }
