@@ -45,3 +45,8 @@ Pendiente: compilar y ejecutar tests; Chile 56/61/52 y emisión CL; validar cont
 - Corregido: 43 errores de compilación (declaraciones duplicadas, API Spring 7/Jackson 3/R2DBC), falta de `dss-utils-apache-commons` (la firma fallaba en runtime), falta de `spring-boot-starter-webclient` (el contexto no arrancaba), workers arrancando antes de Flyway, DOCTYPE externo en `xmldsig-core-schema.xsd` (XSD no validaba).
 - Firma alineada al perfil de la ficha SRI (ver docs/12) + verificación JSR-105 antes del envío.
 - Pendiente real: validar contra **celcer** con un P12 real (red de la sesión no alcanza al SRI); contrato Uanataca/Namirial (docs/25); JDK 25 en CI (se probó con 21 vía `-PjavaVersion=21`).
+
+## Estado 2026-12-22 — Webhooks salientes (Fase 4)
+- `POST/GET/DELETE /api/v1/webhooks` (solo OWNER): URL https:443 sin credenciales, resolución DNS sin IPs internas (SSRF); el secreto `whsec_…` se devuelve una vez y queda sellado (AES-GCM, AAD org|endpoint).
+- Evento `document.authorized|not_authorized|returned` vía outbox transaccional (reintento con backoff), cabeceras `Stuvfact-Signature: t=…,v1=HMAC-SHA256(secret, "t.body")` y `Stuvfact-Event-Id` (idempotencia del receptor). Migración V8.
+- Verificado: 96/96 `./gradlew test` (incl. ArchUnit); DDL V8 aplicado en PostgreSQL local. NO verificado: entrega HTTP real y repositorio R2DBC contra BD (sin Docker aquí; corre en CI con integrationTest). Limitación: la IP validada puede cambiar entre la validación y la conexión (DNS rebinding) — mitigar con proxy de salida en producción.

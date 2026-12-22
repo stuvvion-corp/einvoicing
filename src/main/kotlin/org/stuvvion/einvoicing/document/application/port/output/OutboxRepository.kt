@@ -12,4 +12,7 @@ interface OutboxRepository {
     suspend fun markFailed(id: Long, error: String, retryAt: Instant)
 }
 
-object OutboxTopics { const val USAGE_REPORT = "usage.report" }
+object OutboxTopics { const val USAGE_REPORT = "usage.report"; const val WEBHOOK_DOCUMENT = "webhook.document" }
+
+/** Notificación a sistemas del cliente (webhooks). Lanza si algún destino falla, para que la outbox reintente con backoff. */
+interface WebhookNotifier { suspend fun notifyDocument(org: java.util.UUID, documentId: java.util.UUID) }

@@ -131,6 +131,7 @@ class ProcessDocumentService(
                 authorizedAt = a.at, nextAttemptAt = null, lastError = null, version = doc.version + 1, updatedAt = Instant.now(clock))
             if (documents.updateState(updated, doc.version)) {
                 events.append(doc.organizationId, doc.id, "AUTHORIZED", doc.state, AUTHORIZED)
+                outbox.enqueue(doc.organizationId, OutboxTopics.WEBHOOK_DOCUMENT, doc.id)
             }
         }
         // Reporte de consumo FUERA de la transacción: un fallo de Management no revierte una autorización ya obtenida.
@@ -174,6 +175,7 @@ class ProcessDocumentService(
             nextAttemptAt = next, deadlineAt = deadline, version = doc.version + 1, updatedAt = now)
         if (documents.updateState(updated, doc.version)) {
             events.append(doc.organizationId, doc.id, event, doc.state, to, detail = error)
+            if (to == NOT_AUTHORIZED || to == RETURNED) outbox.enqueue(doc.organizationId, OutboxTopics.WEBHOOK_DOCUMENT, doc.id)
             updated
         } else null
     }
