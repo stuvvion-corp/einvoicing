@@ -54,7 +54,7 @@ class SecurityConfig(private val props: EinvoicingProperties) {
             else OAuth2TokenValidatorResult.failure(OAuth2Error("invalid_token", "issuer no permitido", null))
         }
         val audience = OAuth2TokenValidator<Jwt> { jwt ->
-            if (jwt.audience.contains(props.security.audience)) OAuth2TokenValidatorResult.success()
+            if (jwt.audience?.contains(props.security.audience) == true) OAuth2TokenValidatorResult.success()
             else OAuth2TokenValidatorResult.failure(OAuth2Error("invalid_token", "audience inválida", null))
         }
         decoder.setJwtValidator(DelegatingOAuth2TokenValidator(JwtValidators.createDefault(), issuer, audience))

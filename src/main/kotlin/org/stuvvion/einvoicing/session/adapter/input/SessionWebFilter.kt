@@ -27,7 +27,7 @@ const val CSRF_HEADER = "X-Stuvfact-Csrf"
 class SessionWebFilter(private val sessions: SessionService, private val props: EinvoicingProperties) : WebFilter {
     override fun filter(exchange: ServerWebExchange, chain: WebFilterChain): Mono<Void> {
         val req = exchange.request
-        if (req.headers.containsKey("Authorization")) return chain.filter(exchange)
+        if (req.headers.getFirst("Authorization") != null) return chain.filter(exchange)
         val cookie = req.cookies.getFirst(props.session.cookieName)?.value ?: return chain.filter(exchange)
         return mono { sessions.resolve(cookie) }.flatMap { s -> authenticate(exchange, chain, s) }.switchIfEmpty(Mono.defer { chain.filter(exchange) })
     }

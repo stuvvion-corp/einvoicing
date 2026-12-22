@@ -10,16 +10,20 @@ internal object RegistryJson {
     private fun JsonNode.text(name: String): String? = path(name).takeIf { it.isString }?.asString()?.trim()?.takeIf { it.isNotEmpty() }
     private fun yesNo(s: String?): Boolean? = when (s?.trim()?.uppercase()) { "SI", "S", "SÍ", "TRUE" -> true; "NO", "N", "FALSE" -> false; else -> null }
 
-    fun establishments(n: JsonNode?): List<TaxpayerEstablishment> =
-        n?.takeIf { it.isArray }?.map { e ->
-            TaxpayerEstablishment(
+    fun establishments(n: JsonNode?): List<TaxpayerEstablishment> {
+        if (n == null || !n.isArray) return emptyList()
+        val out = ArrayList<TaxpayerEstablishment>()
+        for (e in n) {
+            out += TaxpayerEstablishment(
                 code = (e.text("numeroEstablecimiento") ?: e.text("codigo") ?: "").padStart(3, '0'),
                 tradeName = e.text("nombreFantasiaComercial"),
                 address = e.text("direccionCompleta") ?: e.text("direccion"),
                 isHeadquarters = e.text("tipoEstablecimiento")?.uppercase()?.startsWith("MAT") == true || e.path("matriz").asString("").uppercase() == "SI",
                 active = (e.text("estado") ?: "ABIERTO").uppercase().let { it.startsWith("ABI") || it == "ACTIVO" },
             )
-        }.orEmpty()
+        }
+        return out
+    }
 
     fun taxpayer(root: JsonNode, ruc: String, est: List<TaxpayerEstablishment>, source: String): Taxpayer? {
         val name = root.text("razonSocial") ?: return null

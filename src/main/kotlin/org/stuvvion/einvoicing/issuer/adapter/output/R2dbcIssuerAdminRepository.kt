@@ -1,5 +1,6 @@
 package org.stuvvion.einvoicing.issuer.adapter.output
 
+import org.stuvvion.einvoicing.shared.NotFoundException
 import kotlinx.coroutines.reactor.awaitSingle
 import kotlinx.coroutines.reactor.awaitSingleOrNull
 import org.springframework.dao.DuplicateKeyException
@@ -62,7 +63,7 @@ class R2dbcIssuerAdminRepository(
         // El establecimiento debe ser del mismo emisor y organización.
         val ok = db.sql("SELECT 1 FROM einvoicing.establishment WHERE id=:e AND issuer_id=:i AND organization_id=:o")
             .bind("e", establishmentId).bind("i", issuerId).bind("o", org).map { _ -> 1 }.one().awaitSingleOrNull()
-        if (ok == null) throw org.stuvvion.einvoicing.shared.NotFoundException("establecimiento no encontrado")
+        if (ok == null) throw NotFoundException("establecimiento no encontrado")
         val id = UUID.randomUUID()
         try {
             db.sql("INSERT INTO einvoicing.emission_point (id, organization_id, establishment_id, code) VALUES (:id,:o,:e,:c)")

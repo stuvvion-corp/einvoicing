@@ -60,7 +60,7 @@ class VoucherDomainTest {
 
     private fun doc(buyerIdType: String = "05", authorized: String = "2026-11-10T15:00:00Z", st: DocumentState = DocumentState.AUTHORIZED) = FiscalDocument(
         UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), DocumentType.FACTURA, SriEnvironment.TEST, 1,
-        AccessKey("3010202601179001234500110010010000000011234567813"), "1.1.0", st, TaxStatus.AUTHORIZED, "A", Instant.parse(authorized),
+        AccessKey.parse("3010202601179001234500110010010000000011234567813"), "1.1.0", st, TaxStatus.AUTHORIZED, "A", Instant.parse(authorized),
         buyerIdType, "1710034065", "X", BigDecimal.TEN, 0, null, null, null, 0, Instant.parse(authorized), Instant.parse(authorized),
     )
 

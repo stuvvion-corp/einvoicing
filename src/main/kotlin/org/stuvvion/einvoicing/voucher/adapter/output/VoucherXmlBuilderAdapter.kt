@@ -13,7 +13,7 @@ import java.time.format.DateTimeFormatter
 
 /**
  * XML de notas, retención, guía y liquidación con el orden de los XSD del SRI. Cada estructura se verificó con xmllint contra los
- * XSD empaquetados (src/test/resources/golden/*_minimo.xml) y además se valida en la emisión (XsdValidator). Sin ICE/IRBPNR.
+ * XSD empaquetados (src/test/resources/golden/..._minimo.xml) y además se valida en la emisión (XsdValidator). Sin ICE/IRBPNR.
  */
 @Component
 class VoucherXmlBuilderAdapter(private val provider: ProviderInfo) : VoucherXmlBuilder {

@@ -26,7 +26,7 @@ class ChileVouchersTest {
         Caf("76086428-5", type, 1, 50, "2026-12-01", "100", "<CAF version=\"1.0\"><DA><RE>76086428-5</RE></DA></CAF>", it.private)
     }
     private fun xml(d: DteData) = DteXmlBuilder.build(d, caf(d.type.code), DteCalculator.calculate(d.type, d.lines), LocalDateTime.of(2026, 12, 3, 10, 0))
-    private fun parses(s: String) = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }.newDocumentBuilder().parse(s.byteInputStream(Charsets.ISO_8859_1))
+    private fun parses(s: String) = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }.newDocumentBuilder().parse(("<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?>" + s).byteInputStream(Charsets.ISO_8859_1))
 
     @Test fun `nota de credito sin referencia es invalida`() {
         val e = DteValidator.validate(data(DteType.NOTA_CREDITO))
