@@ -22,7 +22,8 @@ class RideRendererAdapter(private val provider: ProviderInfo) : RideRenderer {
         val doc: Document = inner?.let { SecureXml.parse(it.toByteArray(Charsets.UTF_8)) } ?: outer
         val root = doc.documentElement
         val infoT = child(root, "infoTributaria")
-        val infoF = child(root, "infoFactura")
+        val credit = child(root, "infoNotaCredito")
+        val infoF = credit ?: child(root, "infoFactura")
         val authNumber = auth?.let { tx(it, "numeroAutorizacion") }
         val authDate = auth?.let { tx(it, "fechaAutorizacion") }
         val rucProv = additional(root, ProviderInfo.FIELD_NAME) ?: provider.ruc
@@ -35,7 +36,7 @@ class RideRendererAdapter(private val provider: ProviderInfo) : RideRenderer {
             .append(".prov{background:#f3f3f3}.warn{color:#a00;font-weight:bold}</style></head><body>")
         sb.append("<div class=\"box\"><b>").append(e(tx(infoT, "razonSocial"))).append("</b><br/>RUC: ").append(e(tx(infoT, "ruc")))
             .append("<br/>Dir. Matriz: ").append(e(tx(infoT, "dirMatriz"))).append("</div>")
-        sb.append("<div class=\"box\"><b>FACTURA</b> No. ").append(e(tx(infoT, "estab"))).append('-').append(e(tx(infoT, "ptoEmi")))
+        sb.append("<div class=\"box\"><b>").append(if (credit != null) "NOTA DE CRÉDITO" else "FACTURA").append("</b> No. ").append(e(tx(infoT, "estab"))).append('-').append(e(tx(infoT, "ptoEmi")))
             .append('-').append(e(tx(infoT, "secuencial")))
             .append("<br/>Ambiente: ").append(if (tx(infoT, "ambiente") == "2") "PRODUCCIÓN" else "PRUEBAS")
             .append("<br/>Clave de acceso: ").append(e(tx(infoT, "claveAcceso")))
@@ -44,19 +45,24 @@ class RideRendererAdapter(private val provider: ProviderInfo) : RideRenderer {
         else sb.append("<br/><span class=\"warn\">COMPROBANTE NO AUTORIZADO TODAVÍA — este RIDE no tiene validez tributaria hasta su autorización</span>")
         sb.append("</div>")
         sb.append("<div class=\"box\">Fecha de emisión: ").append(e(tx(infoF, "fechaEmision")))
-            .append("<br/>Cliente: ").append(e(tx(infoF, "razonSocialComprador"))).append(" — ").append(e(tx(infoF, "identificacionComprador"))).append("</div>")
+            .append("<br/>Cliente: ").append(e(tx(infoF, "razonSocialComprador"))).append(" — ").append(e(tx(infoF, "identificacionComprador")))
+        if (credit != null) sb.append("<br/>Comprobante que modifica: ").append(e(tx(credit, "numDocModificado"))).append(" del ").append(e(tx(credit, "fechaEmisionDocSustento")))
+            .append("<br/>Motivo: ").append(e(tx(credit, "motivo")))
+        sb.append("</div>")
         sb.append("<table><tr><th>Código</th><th>Descripción</th><th class=\"r\">Cant.</th><th class=\"r\">P. Unit.</th><th class=\"r\">Desc.</th><th class=\"r\">Total</th></tr>")
         elements(child(root, "detalles"), "detalle").forEach { d ->
-            sb.append("<tr><td>").append(e(tx(d, "codigoPrincipal"))).append("</td><td>").append(e(tx(d, "descripcion")))
+            sb.append("<tr><td>").append(e(tx(d, "codigoPrincipal").ifEmpty { tx(d, "codigoInterno") })).append("</td><td>").append(e(tx(d, "descripcion")))
                 .append("</td><td class=\"r\">").append(e(tx(d, "cantidad"))).append("</td><td class=\"r\">").append(e(tx(d, "precioUnitario")))
                 .append("</td><td class=\"r\">").append(e(tx(d, "descuento"))).append("</td><td class=\"r\">").append(e(tx(d, "precioTotalSinImpuesto"))).append("</td></tr>")
         }
         sb.append("</table><table style=\"width:50%;margin-left:auto;margin-top:8px\">")
         sb.append("<tr><td>Subtotal sin impuestos</td><td class=\"r\">").append(e(tx(infoF, "totalSinImpuestos"))).append("</td></tr>")
         elements(child(infoF, "totalConImpuestos"), "totalImpuesto").forEach { t ->
-            sb.append("<tr><td>IVA ").append(e(tx(t, "tarifa"))).append("% (base ").append(e(tx(t, "baseImponible"))).append(")</td><td class=\"r\">").append(e(tx(t, "valor"))).append("</td></tr>")
+            // La nota de crédito no lleva la tarifa en los totales, solo en cada detalle.
+            val rate = tx(t, "tarifa")
+            sb.append("<tr><td>IVA ").append(if (rate.isEmpty()) "" else e(rate) + "% ").append("(base ").append(e(tx(t, "baseImponible"))).append(")</td><td class=\"r\">").append(e(tx(t, "valor"))).append("</td></tr>")
         }
-        sb.append("<tr><td><b>Importe total</b></td><td class=\"r\"><b>").append(e(tx(infoF, "importeTotal"))).append("</b></td></tr></table>")
+        sb.append("<tr><td><b>").append(if (credit != null) "Valor de la modificación" else "Importe total").append("</b></td><td class=\"r\"><b>").append(e(tx(infoF, if (credit != null) "valorModificacion" else "importeTotal"))).append("</b></td></tr></table>")
         val extras = elements(child(root, "infoAdicional"), "campoAdicional").filter { it.getAttribute("nombre") != ProviderInfo.FIELD_NAME }
         if (extras.isNotEmpty()) {
             sb.append("<div class=\"box\"><b>Información adicional</b>")

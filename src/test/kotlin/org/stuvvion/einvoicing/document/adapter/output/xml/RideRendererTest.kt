@@ -27,6 +27,17 @@ class RideRendererTest {
         assertEquals(key, com.google.zxing.oned.Code128Reader().decode(bmp).text)
     }
 
+    @Test fun `la nota de credito se titula como tal y dice que factura modifica`() {
+        val html = String(r.renderHtml("""<notaCredito><infoTributaria><estab>001</estab><ptoEmi>002</ptoEmi><secuencial>000000009</secuencial></infoTributaria>
+<infoNotaCredito><fechaEmision>23/12/2026</fechaEmision><razonSocialComprador>Luz Paz</razonSocialComprador><identificacionComprador>1710034065</identificacionComprador>
+<numDocModificado>001-002-000000004</numDocModificado><fechaEmisionDocSustento>22/12/2026</fechaEmisionDocSustento><totalSinImpuestos>100.00</totalSinImpuestos><valorModificacion>115.00</valorModificacion>
+<totalConImpuestos><totalImpuesto><baseImponible>100.00</baseImponible><valor>15.00</valor></totalImpuesto></totalConImpuestos><motivo>Devolución del pago</motivo></infoNotaCredito>
+<detalles><detalle><codigoInterno>PEN-1</codigoInterno><descripcion>Pensión</descripcion></detalle></detalles></notaCredito>""".toByteArray()))
+        for (text in listOf("<b>NOTA DE CRÉDITO</b> No. 001-002-000000009", "Luz Paz", "001-002-000000004 del 22/12/2026", "Devolución del pago", "PEN-1", "IVA (base 100.00)", "<b>115.00</b>")) assertTrue(html.contains(text), text)
+        assertFalse(html.contains("FACTURA<"))
+        assertTrue(String(r.renderHtml(xml())).contains("<b>FACTURA</b> No."))
+    }
+
     @Test fun `una clave no numerica de 49 digitos no genera codigo de barras`() {
         assertFalse(String(r.renderHtml(xml(claveAcceso = "ABC"))).contains("data:image"))
     }
