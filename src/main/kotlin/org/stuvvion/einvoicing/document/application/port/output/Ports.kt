@@ -73,6 +73,18 @@ interface SriGateway {
 /** Permisos y consumo contra Management (fuente única de plan y cuota). */
 interface EntitlementsPort {
     suspend fun requireInvoicing(org: UUID)
+    /** Límites numéricos del plan. */
+    suspend fun limits(org: UUID): PlanLimits
+}
+/** Null = el plan no fija ese límite. */
+data class PlanLimits(val issuers: Long? = null, val emissionPoints: Long? = null, val monthlyDocuments: Long? = null)
+
+/** Lo ya usado, contado en la propia base. */
+interface PlanUsagePort {
+    suspend fun issuers(org: UUID): Long
+    suspend fun emissionPoints(org: UUID): Long
+    /** Comprobantes de producción creados desde [since], sin contar los rechazados. */
+    suspend fun documentsSince(org: UUID, since: java.time.Instant): Long
 }
 interface UsageReporter {
     /** Idempotente por eventId (= id del documento). Fallos se reintentan vía outbox, nunca bloquean la emisión. */

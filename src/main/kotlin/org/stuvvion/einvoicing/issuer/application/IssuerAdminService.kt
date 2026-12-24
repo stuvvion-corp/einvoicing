@@ -18,6 +18,7 @@ class IssuerAdminService(
     private val store: CertificateStore,
     private val entitlements: EntitlementsPort,
     private val clock: Clock,
+    private val quota: org.stuvvion.einvoicing.document.application.service.PlanQuota,
 ) {
     suspend fun createIssuer(ctx: RequestContext, n: NewIssuer): UUID {
         entitlements.requireInvoicing(ctx.organizationId)
@@ -33,6 +34,7 @@ class IssuerAdminService(
         if (n.legalName.isBlank() || n.matrixAddress.isBlank()) v += "razón social y dirección son obligatorias"
         if (n.environment !in 1..2) v += "environment debe ser 1 (pruebas) o 2 (producción)"
         if (v.isNotEmpty()) throw ValidationException(v)
+        quota.requireIssuerSlot(ctx.organizationId)
         return repo.createIssuer(ctx.organizationId, n.copy(taxId = if (n.jurisdiction == "CL") Rut.normalize(n.taxId) else n.taxId))
     }
 
@@ -45,6 +47,7 @@ class IssuerAdminService(
     suspend fun createEmissionPoint(ctx: RequestContext, issuerId: UUID, establishmentId: UUID, code: String): UUID {
         requireOwn(ctx, issuerId)
         if (!code.matches(Regex("^[0-9]{3}$"))) throw ValidationException(listOf("code debe tener 3 dígitos"))
+        quota.requireEmissionPointSlot(ctx.organizationId)
         return repo.createEmissionPoint(ctx.organizationId, issuerId, establishmentId, code)
     }
 

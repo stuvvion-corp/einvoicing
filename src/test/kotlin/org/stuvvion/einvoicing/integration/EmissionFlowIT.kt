@@ -56,7 +56,9 @@ class EmissionFlowIT {
         /** Management simulado: token de servicio, entitlements con module.einvoicing y eventos de uso. */
         private val management = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
             createContext("/token") { reply(it, """{"access_token":"svc","expires_in":300}""", "application/json") }
-            createContext("/api/v1/organizations") { reply(it, """{"status":"ACTIVE","grants":[{"key":"module.einvoicing","boolValue":true}]}""", "application/json") }
+            createContext("/api/v1/organizations") {
+                reply(it, """{"status":"ACTIVE","grants":[{"key":"module.einvoicing","boolValue":true},{"key":"einvoicing.issuers.max","intValue":1},{"key":"einvoicing.emission_points.max","intValue":1}]}""", "application/json")
+            }
             createContext("/api/v1/usage/events") { reply(it, "{}", "application/json") }
             start()
         }
@@ -112,6 +114,11 @@ class EmissionFlowIT {
             "matrixAddress" to "AV. AMAZONAS N21-147, QUITO", "environment" to 1))
         val est = id(owner, "/api/v1/issuers/$issuer/establishments", mapOf("code" to "001", "address" to "AV. AMAZONAS N21-147, QUITO"))
         val point = id(owner, "/api/v1/issuers/$issuer/establishments/$est/emission-points", mapOf("code" to "001"))
+        // El plan simulado permite un emisor y un punto de emisión: el segundo se rechaza.
+        owner.post().uri("/api/v1/issuers").contentType(MediaType.APPLICATION_JSON)
+            .bodyValue(mapOf("taxId" to "1790012345001", "legalName" to "OTRO", "matrixAddress" to "QUITO", "environment" to 1)).exchange().expectStatus().isEqualTo(402)
+        owner.post().uri("/api/v1/issuers/$issuer/establishments/$est/emission-points").contentType(MediaType.APPLICATION_JSON)
+            .bodyValue(mapOf("code" to "002")).exchange().expectStatus().isEqualTo(402)
 
         // RBAC: un MEMBER no puede cargar el certificado.
         val parts = MultipartBodyBuilder().apply {
@@ -195,7 +202,7 @@ class EmissionFlowIT {
         val deadline = System.currentTimeMillis() + 15_000
         while (System.currentTimeMillis() < deadline) {
             overview = json(owner, "$base/overview?period=24h")
-            if (((overview["api"] as Map<String, Any?>)["requests"] as Int) > 5) break
+            if (((overview["api"] as Map<String, Any?>)["requests"] as Int) > 7) break
             Thread.sleep(300)
         }
         val documents = overview["documents"] as Map<String, Any?>

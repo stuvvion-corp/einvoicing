@@ -28,6 +28,7 @@ class EmitVoucherService(
     private val xsd: XsdValidator,
     private val signer: XmlSigner,
     private val entitlements: EntitlementsPort,
+    private val quota: org.stuvvion.einvoicing.document.application.service.PlanQuota,
     private val serializer: RequestSerializer,
     private val tx: TransactionalOperator,
     private val clock: Clock,
@@ -54,6 +55,8 @@ class EmitVoucherService(
         val cert = issuers.activeCertificate(org, issuer.id) ?: throw ConflictException("el emisor no tiene certificado activo")
         val now = Instant.now(clock)
         if (!cert.isValidAt(now)) throw ConflictException("el certificado de firma está vencido o aún no es vigente")
+        // La nota de crédito corrige una factura ya contada: nunca se bloquea por cupo, o quedaría un reembolso sin documento.
+        if (data !is CreditNoteData) quota.requireDocumentQuota(org, issuer.environment == SriEnvironment.PRODUCTION)
         val party = party(data)
         val version = VoucherSchemas.versionOf(data.type)
 

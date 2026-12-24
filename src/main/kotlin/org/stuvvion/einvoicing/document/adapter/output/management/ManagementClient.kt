@@ -12,6 +12,7 @@ import org.springframework.web.reactive.function.BodyInserters
 import org.springframework.web.reactive.function.client.WebClient
 import org.stuvvion.einvoicing.config.EinvoicingProperties
 import org.stuvvion.einvoicing.document.application.port.output.EntitlementsPort
+import org.stuvvion.einvoicing.document.application.port.output.PlanLimits
 import org.stuvvion.einvoicing.document.application.port.output.UsageReporter
 import org.stuvvion.einvoicing.shared.EntitlementDeniedException
 import org.stuvvion.einvoicing.shared.UpstreamUnavailableException
@@ -34,14 +35,18 @@ class ManagementClient(private val props: EinvoicingProperties) : EntitlementsPo
     private val tokenLock = Mutex()
     @Volatile private var token: Pair<String, Instant>? = null
 
-    private data class Snapshot(val allowed: Boolean, val reason: String?)
+    private data class Snapshot(val allowed: Boolean, val reason: String?, val limits: PlanLimits = PlanLimits())
     private val cache = Caffeine.newBuilder().maximumSize(10_000)
         .expireAfterWrite(Duration.ofSeconds(props.management.entitlementsCacheSeconds)).build<UUID, Snapshot>()
 
     private val operable = setOf("TRIAL", "ACTIVE", "PAST_DUE") // SubscriptionStatus.isOperable de Management
 
+    private suspend fun snapshot(org: UUID): Snapshot = cache.getIfPresent(org) ?: fetch(org).also { cache.put(org, it) }
+
+    override suspend fun limits(org: UUID): PlanLimits = snapshot(org).limits
+
     override suspend fun requireInvoicing(org: UUID) {
-        val snap = cache.getIfPresent(org) ?: fetch(org).also { cache.put(org, it) }
+        val snap = snapshot(org)
         if (!snap.allowed) throw EntitlementDeniedException(snap.reason ?: "el plan no incluye facturación electrónica")
     }
 
@@ -55,7 +60,8 @@ class ManagementClient(private val props: EinvoicingProperties) : EntitlementsPo
         when {
             status !in operable -> Snapshot(false, "suscripción no operable: $status")
             !enabled -> Snapshot(false, "el plan no incluye module.einvoicing")
-            else -> Snapshot(true, null)
+            // Un límite que el plan no define no restringe.
+            else -> Snapshot(true, null, PlanLimits(node.limit("einvoicing.issuers.max"), node.limit("einvoicing.emission_points.max"), node.limit("einvoicing.documents.monthly")))
         }
     } catch (e: org.springframework.web.reactive.function.client.WebClientResponseException) {
         if (e.statusCode.value() == 404) Snapshot(false, "la organización no tiene suscripción a stuvfact")
@@ -63,6 +69,9 @@ class ManagementClient(private val props: EinvoicingProperties) : EntitlementsPo
     } catch (e: Exception) {
         failClosed(e)
     }
+
+    private fun JsonNode.limit(key: String): Long? =
+        path("grants").firstOrNull { it.path("key").asString("") == key }?.path("intValue")?.takeIf { it.isNumber }?.asLong()
 
     private fun failClosed(e: Exception): Snapshot {
         log.warn("Management no disponible para entitlements: {}", e.javaClass.simpleName)
