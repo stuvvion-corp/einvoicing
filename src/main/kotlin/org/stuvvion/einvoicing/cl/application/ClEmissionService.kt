@@ -26,6 +26,7 @@ class ClEmissionService(
     private val repo: ClRepository,
     private val crypto: ClCryptoPort,
     private val entitlements: EntitlementsPort,
+    private val quota: org.stuvvion.einvoicing.document.application.service.PlanQuota,
     private val serializer: RequestSerializer,
     private val tx: TransactionalOperator,
     private val clock: Clock,
@@ -42,6 +43,7 @@ class ClEmissionService(
         }
         val issuer = repo.findIssuer(org, issuerId) ?: throw NotFoundException("emisor chileno no encontrado")
         if (!issuer.active) throw ConflictException("emisor inactivo")
+        quota.requireDocumentQuota(org, issuer.environment == 2)
         val now = LocalDateTime.now(clock.withZone(zone))
         val preview = DteData(draft.type, 0, draft.issueDate, ClIssuerData(issuer.rut, issuer.legalName, issuer.giro, issuer.acteco, issuer.address, issuer.comuna),
             draft.receiver.copy(rut = Rut.normalize(draft.receiver.rut)), draft.lines, draft.references, draft.transport)

@@ -17,6 +17,6 @@ Management es la **única** fuente de identidad, planes, pagos y consumo (ADR-00
 
 ## Decisiones abiertas
 - **ERP → Facturación**: un token de servicio no lleva `org_id`; hay que definir si el ERP reenvía el token del usuario (recomendado para MVP) o si se acuerda un claim/cabecera firmada de organización. Hoy solo se aceptan tokens de organización.
-- **Cuota mensual**: aún no se bloquea por cuota (solo se informa consumo). Hacerlo requiere leer el resumen de uso o un grant de límite.
+- **Límites del plan**: se cumplen `einvoicing.issuers.max`, `einvoicing.emission_points.max` y `einvoicing.documents.monthly` (mes calendario de Ecuador, solo producción; las notas de crédito nunca se bloquean). Un grant ausente no restringe: los planes tienen que definirlos.
 - **Roles/scopes** `tenant:*` no se comprueban por endpoint todavía.
 - **SSO launch** (`/tenant/apps/stuvfact/launch`): solo si Facturación tendrá UI propia; hoy es API pura.

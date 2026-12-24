@@ -33,6 +33,7 @@ class EmitInvoiceService(
     private val tx: TransactionalOperator,
     private val clock: Clock,
     private val props: org.stuvvion.einvoicing.config.EinvoicingProperties,
+    private val quota: PlanQuota,
 ) : EmitInvoiceUseCase {
 
     private val random = SecureRandom()
@@ -54,6 +55,7 @@ class EmitInvoiceService(
         val cert = issuers.activeCertificate(org, issuer.id) ?: throw ConflictException("el emisor no tiene certificado activo")
         val now = Instant.now(clock)
         if (!cert.isValidAt(now)) throw ConflictException("el certificado de firma está vencido o aún no es vigente")
+        quota.requireDocumentQuota(org, issuer.environment == SriEnvironment.PRODUCTION)
 
         val totals = InvoiceCalculator.calculate(data)
         InvoiceValidator.validate(data, totals)
