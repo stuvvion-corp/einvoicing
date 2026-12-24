@@ -11,6 +11,8 @@ import org.springframework.stereotype.Component
 import org.springframework.web.reactive.function.BodyInserters
 import org.springframework.web.reactive.function.client.WebClient
 import org.stuvvion.einvoicing.config.EinvoicingProperties
+import org.stuvvion.einvoicing.document.application.port.output.AccessLevel
+import org.stuvvion.einvoicing.document.application.port.output.PlanAccess
 import org.stuvvion.einvoicing.document.application.port.output.EntitlementsPort
 import org.stuvvion.einvoicing.document.application.port.output.PlanLimits
 import org.stuvvion.einvoicing.document.application.port.output.UsageReporter
@@ -35,19 +37,22 @@ class ManagementClient(private val props: EinvoicingProperties) : EntitlementsPo
     private val tokenLock = Mutex()
     @Volatile private var token: Pair<String, Instant>? = null
 
-    private data class Snapshot(val allowed: Boolean, val reason: String?, val limits: PlanLimits = PlanLimits())
+    private data class Snapshot(val level: AccessLevel, val reason: String?, val limits: PlanLimits = PlanLimits())
     private val cache = Caffeine.newBuilder().maximumSize(10_000)
         .expireAfterWrite(Duration.ofSeconds(props.management.entitlementsCacheSeconds)).build<UUID, Snapshot>()
 
     private val operable = setOf("TRIAL", "ACTIVE", "PAST_DUE") // SubscriptionStatus.isOperable de Management
+    private val lapsed = setOf("SUSPENDED", "CANCELED")
 
     private suspend fun snapshot(org: UUID): Snapshot = cache.getIfPresent(org) ?: fetch(org).also { cache.put(org, it) }
 
     override suspend fun limits(org: UUID): PlanLimits = snapshot(org).limits
 
+    override suspend fun access(org: UUID): PlanAccess = snapshot(org).let { PlanAccess(it.level, it.reason) }
+
     override suspend fun requireInvoicing(org: UUID) {
         val snap = snapshot(org)
-        if (!snap.allowed) throw EntitlementDeniedException(snap.reason ?: "el plan no incluye facturación electrónica")
+        if (snap.level != AccessLevel.FULL) throw EntitlementDeniedException(snap.reason ?: "el plan no incluye facturación electrónica")
     }
 
     private suspend fun fetch(org: UUID): Snapshot = try {
@@ -58,13 +63,14 @@ class ManagementClient(private val props: EinvoicingProperties) : EntitlementsPo
         val status = node.path("status").asString("")
         val enabled = node.path("grants").any { it.path("key").asString("") == "module.einvoicing" && it.path("boolValue").asBoolean(false) }
         when {
-            status !in operable -> Snapshot(false, "suscripción no operable: $status")
-            !enabled -> Snapshot(false, "el plan no incluye module.einvoicing")
+            status in lapsed -> Snapshot(AccessLevel.READ_ONLY, "suscripción no operable: $status")
+            status !in operable -> Snapshot(AccessLevel.NONE, "suscripción no operable: $status")
+            !enabled -> Snapshot(AccessLevel.NONE, "el plan no incluye module.einvoicing")
             // Un límite que el plan no define no restringe.
-            else -> Snapshot(true, null, PlanLimits(node.limit("einvoicing.issuers.max"), node.limit("einvoicing.emission_points.max"), node.limit("einvoicing.documents.monthly")))
+            else -> Snapshot(AccessLevel.FULL, null, PlanLimits(node.limit("einvoicing.issuers.max"), node.limit("einvoicing.emission_points.max"), node.limit("einvoicing.documents.monthly")))
         }
     } catch (e: org.springframework.web.reactive.function.client.WebClientResponseException) {
-        if (e.statusCode.value() == 404) Snapshot(false, "la organización no tiene suscripción a stuvfact")
+        if (e.statusCode.value() == 404) Snapshot(AccessLevel.NONE, "la organización no tiene suscripción a stuvfact")
         else failClosed(e)
     } catch (e: Exception) {
         failClosed(e)
@@ -76,7 +82,7 @@ class ManagementClient(private val props: EinvoicingProperties) : EntitlementsPo
     private fun failClosed(e: Exception): Snapshot {
         log.warn("Management no disponible para entitlements: {}", e.javaClass.simpleName)
         if (props.management.failClosed) throw UpstreamUnavailableException("no se pudo verificar el plan en Management")
-        return Snapshot(true, null)
+        return Snapshot(AccessLevel.FULL, null)
     }
 
     override suspend fun reportAuthorized(org: UUID, documentId: UUID) {

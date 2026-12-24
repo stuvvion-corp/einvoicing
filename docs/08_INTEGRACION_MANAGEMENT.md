@@ -20,3 +20,15 @@ Management es la **única** fuente de identidad, planes, pagos y consumo (ADR-00
 - **Límites del plan**: se cumplen `einvoicing.issuers.max`, `einvoicing.emission_points.max` y `einvoicing.documents.monthly` (mes calendario de Ecuador, solo producción; las notas de crédito nunca se bloquean). Un grant ausente no restringe: los planes tienen que definirlos.
 - **Roles/scopes** `tenant:*` no se comprueban por endpoint todavía.
 - **SSO launch** (`/tenant/apps/stuvfact/launch`): solo si Facturación tendrá UI propia; hoy es API pura.
+
+## Acceso a la aplicación según el plan
+
+La cuenta es común a todos los productos, así que `PlanAccessFilter` comprueba la suscripción de `stuvfact` en toda `/api/v1/**` (salvo `/api/v1/auth/**` y `/api/v1/access`):
+
+| Nivel | Cuándo | Efecto |
+|---|---|---|
+| `FULL` | TRIAL, ACTIVE o PAST_DUE con `module.einvoicing` | Todo |
+| `READ_ONLY` | SUSPENDED o CANCELED | Consultar y recuperar la contraseña de la firma; el resto responde 402 |
+| `NONE` | Sin suscripción, sin el módulo o aún sin primer pago | 402 en todo |
+
+`GET /api/v1/access` devuelve `{level, reason}` para que la web muestre la pantalla de contratación.
