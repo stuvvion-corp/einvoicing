@@ -248,8 +248,14 @@ class EmissionFlowIT {
         assertTrue(next.all { (it["id"] as Int) < (first["nextBefore"] as Int) })
         assertEquals(1, (json(owner, "$base/webhook-deliveries?failed=true")["items"] as List<*>).size)
 
-        // Otra organización solo ve lo suyo: sus dos 404.
-        assertEquals(setOf(404), (json(other, "$base/requests")["items"] as List<Map<String, Any?>>).map { it["status"] }.toSet())
+        // Otra organización solo ve lo suyo: sus dos 404 (y sus propias consultas de observabilidad). El registro se guarda
+        // en segundo plano cada 2 s, así que se espera a que aparezcan antes de comprobarlo.
+        fun requestsOfOther(query: String) = json(other, "$base/requests$query")["items"] as List<Map<String, Any?>>
+        val flushed = System.currentTimeMillis() + 15_000
+        while (requestsOfOther("?status=404").size < 2 && System.currentTimeMillis() < flushed) Thread.sleep(300)
+        assertEquals(2, requestsOfOther("?status=404").size)
+        val seenByOther = requestsOfOther("")
+        assertTrue(seenByOther.all { it["status"] == 404 || it["route"].toString().startsWith(base) }, seenByOther.toString())
         assertEquals(0, (json(other, "$base/overview")["documents"] as Map<String, Any?>)["total"])
         assertEquals(0, (json(other, "$base/webhook-deliveries")["items"] as List<*>).size)
 
