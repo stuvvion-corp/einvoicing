@@ -34,7 +34,6 @@ import tools.jackson.databind.json.JsonMapper
 import java.security.SecureRandom
 import java.time.Clock
 import java.time.Duration
-import java.time.Instant
 import java.util.Base64
 import java.util.UUID
 
@@ -48,13 +47,6 @@ interface WebhookEndpointRepository {
 
 /** Envío HTTP aislado para poder probar el servicio sin red. Devuelve el código HTTP. */
 fun interface WebhookSender { suspend fun post(url: String, body: ByteArray, signature: String, eventId: String): Int }
-
-/** Un intento de entrega. [status] es null si no hubo respuesta HTTP; [error] es la clase del fallo. */
-data class WebhookDelivery(
-    val organizationId: UUID, val endpointId: UUID, val eventId: String, val eventType: String, val documentId: UUID,
-    val status: Int?, val error: String?, val durationMs: Int, val createdAt: Instant,
-)
-fun interface WebhookDeliveryLog { suspend fun record(delivery: WebhookDelivery) }
 
 @Repository
 class R2dbcWebhookEndpointRepository(private val db: DatabaseClient) : WebhookEndpointRepository {
@@ -98,7 +90,6 @@ class WebhookService(
     private val sender: WebhookSender,
     private val clock: Clock,
     private val audit: AuditLog,
-    private val deliveries: WebhookDeliveryLog,
 ) : WebhookNotifier {
     private val log = LoggerFactory.getLogger(javaClass)
     private val mapper = JsonMapper.builder().build()
@@ -138,19 +129,13 @@ class WebhookService(
         val body = mapper.writeValueAsBytes(ev)
         var failed = 0
         for (e in endpoints) {
-            val start = System.nanoTime()
-            val result = runCatching {
+            val ok = runCatching {
                 withContext(Dispatchers.IO) { WebhookUrlPolicy.requirePublic(java.net.URI(e.url)) } // re-valida: el DNS pudo cambiar
                 val secret = vault.open(e.secretSealed, org, e.id)
                 val sig = WebhookSigner.sign(secret, clock.instant().epochSecond, body)
-                sender.post(e.url, body, sig, ev.id)
-            }
-            // El registro es informativo: si falla no debe provocar otra entrega.
-            runCatching {
-                deliveries.record(WebhookDelivery(org, e.id, ev.id, ev.type, documentId, result.getOrNull(), result.exceptionOrNull()?.javaClass?.simpleName,
-                    ((System.nanoTime() - start) / 1_000_000).toInt(), clock.instant()))
-            }.onFailure { log.warn("entrega de webhook sin registrar: {}", it.javaClass.simpleName) }
-            if (result.getOrNull() !in 200..299) { failed++; log.warn("webhook {} no entregado (doc={})", e.id, documentId) }
+                sender.post(e.url, body, sig, ev.id) in 200..299
+            }.getOrDefault(false)
+            if (!ok) { failed++; log.warn("webhook {} no entregado (doc={})", e.id, documentId) }
         }
         if (failed > 0) error("$failed webhook(s) sin entregar") // la outbox reintenta con backoff; el receptor deduplica por Stuvfact-Event-Id
     }
