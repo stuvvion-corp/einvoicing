@@ -17,10 +17,7 @@ data class EinvoicingProperties(
     val session: Session = Session(),
     val certificates: Certificates = Certificates(),
     val mail: Mail = Mail(),
-    val observability: Observability = Observability(),
 ) {
-    /** Registros de peticiones y webhooks. 60 días permiten comparar 30 días con los 30 anteriores. */
-    data class Observability(val retentionDays: Long = 60, val flushIntervalMs: Long = 2000)
     /** Correo saliente (Resend). Vacío = el envío de códigos falla de forma explícita. */
     data class Mail(val resendApiKey: String = "", val from: String = "", val apiUrl: String = "https://api.resend.com")
     /** Avisos de caducidad del certificado de firma (días antes; 0 = ya vencido se avisa siempre). */
@@ -43,9 +40,8 @@ data class EinvoicingProperties(
         val seedPath: String = "/DTEWS/CrSeed.jws", val tokenPath: String = "/DTEWS/GetTokenFromSeed.jws",
         val statusPath: String = "/DTEWS/QueryEstUp.jws",
     )
-    data class Taxpayer(val taxo: Taxo = Taxo(), val sri: SriCatastro = SriCatastro(), val perMinute: Int = 30) {
-        data class Taxo(val baseUrl: String = "https://api.taxo.ws", val apiKey: String = "", val timeoutMs: Long = 6000)
-        data class SriCatastro(val enabled: Boolean = false, val baseUrl: String = "https://srienlinea.sri.gob.ec", val timeoutMs: Long = 6000)
+    data class Taxpayer(val sri: SriCatastro = SriCatastro(), val perMinute: Int = 30) {
+        data class SriCatastro(val enabled: Boolean = true, val baseUrl: String = "https://srienlinea.sri.gob.ec", val timeoutMs: Long = 6000)
     }
     data class Session(val cookieName: String = "STUVFACT_SESSION", val ttlHours: Long = 8, val secureCookie: Boolean = true, val allowedOrigins: List<String> = emptyList())
     data class Security(val audience: String, val allowedIssuers: List<String>)

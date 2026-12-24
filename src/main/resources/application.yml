@@ -66,15 +66,11 @@ einvoicing:
     authorization-deadline-hours: 24
   signing:
     max-concurrent: 4
-  # Autocompletado por RUC/cédula. Fuente 1: Taxo (requiere clave). Fuente 2: catastro público del SRI (sin clave; desactivado hasta probarlo).
+  # Autocompletado por RUC/cédula contra el catastro público del SRI (sin clave ni proveedores de terceros).
   taxpayer:
     per-minute: 30
-    taxo:
-      base-url: ${TAXO_BASE_URL:https://api.taxo.ws}
-      api-key: ${TAXO_API_KEY:}
-      timeout-ms: 6000
     sri:
-      enabled: ${SRI_CATASTRO_ENABLED:false}
+      enabled: ${SRI_CATASTRO_ENABLED:true}
       base-url: ${SRI_CATASTRO_URL:https://srienlinea.sri.gob.ec}
       timeout-ms: 6000
   # Sesión web tras el SSO de Management (no es login propio). secure-cookie=false solo para desarrollo local en http.
@@ -82,9 +78,6 @@ einvoicing:
     cookie-name: STUVFACT_SESSION
     ttl-hours: 8
     secure-cookie: ${SESSION_COOKIE_SECURE:true}
-  observability:   # registros de peticiones y entregas de webhooks por organización
-    retention-days: ${OBSERVABILITY_RETENTION_DAYS:60}
-    flush-interval-ms: 2000
   outbox:
     poll-interval-ms: 2000
     batch-size: 20

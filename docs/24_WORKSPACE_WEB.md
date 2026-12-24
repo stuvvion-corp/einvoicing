@@ -10,15 +10,14 @@ Referencia de experiencia de uso: Contifinanzas (menú Vender → Comprobantes /
 | Frontend Vue 3 (`web/`) | **Compila** (`vue-tsc` + `vite build`), 3 pruebas de totales pasan, capturas revisadas contra un servidor simulado |
 | Backend Kotlin nuevo | **Escrito, NO compilado** (sin acceso a Maven Central/Gradle en el entorno). Esperar errores de compilación menores |
 | Pruebas Kotlin nuevas (`EcuadorIdTest`, `TaxpayerLookupServiceTest`) | Escritas, no ejecutadas. Los vectores de cédula/RUC se generaron con el mismo algoritmo en Python |
-| Taxo (`TaxoRegistryAdapter`) | Escrito contra la documentación pública (`GET /taxpayer/{ruc}/registry`, cabecera `x-api-key`). **No probado contra el servicio real** (sin red al proveedor) |
-| Catastro público del SRI (`SriCatastroAdapter`) | Rutas tomadas del uso público; sin documentación oficial. **Desactivado por defecto**, no probado |
+| Catastro público del SRI (`SriCatastroAdapter`) | Rutas tomadas del uso público; sin documentación oficial. Activado por defecto, no probado contra el SRI |
 | Canje SSO con Management | Escrito contra `docs/CUSTOMER_AUTH.md` y `SsoIdentityResponse` de Management. No probado de extremo a extremo |
 
 ## Por qué el RUC no traía datos y cómo se resuelve
 No había ninguna consulta: la emisión recibía el comprador ya escrito. Ahora `GET /api/v1/taxpayers/{id}`:
 1. valida el número (cédula módulo 10; RUC de persona natural, sociedad privada y entidad pública) **antes** de llamar a terceros;
 2. una cédula de 10 dígitos se consulta como RUC `cédula+001`;
-3. prueba Taxo y, si está activado, el catastro del SRI; cachea 24 h los aciertos y 5 min los "no existe"; 30 consultas/min por organización;
+3. consulta el catastro público del SRI (sin proveedores de terceros); cachea 24 h los aciertos y 5 min los "no existe"; 30 consultas/min por organización;
 4. si ninguna fuente responde devuelve 503 y el formulario deja escribir a mano (nunca inventa datos).
 El registro público **no trae correo ni teléfono**: se piden al usuario. Esto aplica al formulario de factura, a Contactos y al alta de emisor (razón social, dirección matriz, contabilidad, régimen).
 
@@ -30,7 +29,7 @@ Plan, pagos y usuarios se administran solo en Management; esta app solo consulta
 `GET /api/v1/taxpayers/{id}` · `/contacts` (CRUD, `/import` CSV, `/import/template`) · `/catalog` (CRUD) · `GET /documents/search|export|by-access-key/{key}` · `/drafts` (CRUD, por usuario) · `GET /issuers`, `/issuers/{id}/establishments|emission-points` · `/auth/sso/exchange|session|logout`.
 
 ## Variables nuevas (solo nombres)
-`TAXO_API_KEY`, `TAXO_BASE_URL`, `SRI_CATASTRO_ENABLED`, `SRI_CATASTRO_URL`, `SESSION_COOKIE_SECURE` (false solo en desarrollo http).
+`SRI_CATASTRO_ENABLED`, `SRI_CATASTRO_URL`, `SESSION_COOKIE_SECURE` (false solo en desarrollo http).
 
 ## Limitaciones conocidas
 - No hay vista previa de RIDE desde un borrador (requeriría generar el XML sin firmar); el RIDE se ve tras emitir.

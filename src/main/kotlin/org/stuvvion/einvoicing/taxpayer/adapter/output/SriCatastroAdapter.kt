@@ -14,8 +14,8 @@ import java.time.Duration
 
 /**
  * Catastro público del SRI (srienlinea.sri.gob.ec). Sin clave. SIN documentación oficial: los nombres de ruta y campos se
- * tomaron del uso público del servicio y NO se pudieron probar desde el entorno de desarrollo (sin salida de red).
- * Por eso va desactivado por defecto: `einvoicing.taxpayer.sri.enabled=true` y verificar con un RUC conocido antes de confiar en él.
+ * tomaron del uso público del servicio y NO se pudieron probar desde el entorno de desarrollo (sin salida de red): verificar con
+ * un RUC conocido desde el servidor. Se apaga con `einvoicing.taxpayer.sri.enabled=false`.
  */
 @Component
 @Order(2)
@@ -32,10 +32,13 @@ class SriCatastroAdapter(props: EinvoicingProperties) : TaxpayerRegistryPort {
             .bodyToMono(JsonNode::class.java).timeout(timeout).awaitSingleOrNull()
         val root = list?.takeIf { it.isArray && it.size() > 0 }?.get(0)
         if (root == null) null else {
-            val est = runCatching {
-                http.get().uri("$base/Establecimiento/consultaPorNumeroRuc?numeroRuc={r}", ruc).retrieve()
-                    .bodyToMono(JsonNode::class.java).timeout(timeout).awaitSingleOrNull()
-            }.getOrNull()
+            // El nombre de esta ruta varía entre las referencias públicas: se prueban ambos. Sin establecimientos se devuelve el resto.
+            val est = listOf("consultarPorNumeroRuc", "consultaPorNumeroRuc").firstNotNullOfOrNull { op ->
+                runCatching {
+                    http.get().uri("$base/Establecimiento/$op?numeroRuc={r}", ruc).retrieve()
+                        .bodyToMono(JsonNode::class.java).timeout(timeout).awaitSingleOrNull()
+                }.getOrNull()
+            }
             RegistryJson.taxpayer(root, ruc, RegistryJson.establishments(est), name)
         }
     } catch (e: Exception) {

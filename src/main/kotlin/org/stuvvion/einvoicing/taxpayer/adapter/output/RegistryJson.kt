@@ -5,7 +5,7 @@ import org.stuvvion.einvoicing.taxpayer.domain.Taxpayer
 import org.stuvvion.einvoicing.taxpayer.domain.TaxpayerEstablishment
 import tools.jackson.databind.JsonNode
 
-/** Traduce el JSON del registro (mismo formato en Taxo y en el catastro público del SRI) al modelo propio. Tolerante a campos ausentes. */
+/** Traduce el JSON del registro del catastro público del SRI al modelo propio. Tolerante a campos ausentes. */
 internal object RegistryJson {
     private fun JsonNode.text(name: String): String? = path(name).takeIf { it.isString }?.asString()?.trim()?.takeIf { it.isNotEmpty() }
     private fun yesNo(s: String?): Boolean? = when (s?.trim()?.uppercase()) { "SI", "S", "SÍ", "TRUE" -> true; "NO", "N", "FALSE" -> false; else -> null }
