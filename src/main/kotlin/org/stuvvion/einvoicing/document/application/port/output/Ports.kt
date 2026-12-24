@@ -73,9 +73,15 @@ interface SriGateway {
 /** Permisos y consumo contra Management (fuente única de plan y cuota). */
 interface EntitlementsPort {
     suspend fun requireInvoicing(org: UUID)
+    /** Qué puede hacer la organización en esta aplicación según su suscripción. */
+    suspend fun access(org: UUID): PlanAccess
     /** Límites numéricos del plan. */
     suspend fun limits(org: UUID): PlanLimits
 }
+/** FULL: plan operable. READ_ONLY: tuvo el producto y está suspendido o cancelado (conserva sus comprobantes). NONE: no lo ha contratado. */
+enum class AccessLevel { FULL, READ_ONLY, NONE }
+data class PlanAccess(val level: AccessLevel, val reason: String? = null)
+
 /** Null = el plan no fija ese límite. */
 data class PlanLimits(val issuers: Long? = null, val emissionPoints: Long? = null, val monthlyDocuments: Long? = null)
 

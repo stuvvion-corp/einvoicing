@@ -6,6 +6,7 @@ import org.springframework.http.ProblemDetail
 import org.springframework.web.bind.annotation.ExceptionHandler
 import org.springframework.web.bind.annotation.RestControllerAdvice
 import org.springframework.web.bind.support.WebExchangeBindException
+import org.springframework.web.server.ResponseStatusException
 import org.springframework.web.server.ServerWebExchange
 import org.stuvvion.einvoicing.shared.*
 
@@ -36,6 +37,13 @@ class ErrorHandler {
             setProperty("code", "validation_failed")
             setProperty("errors", e.fieldErrors.map { "${it.field}: ${it.defaultMessage}" })
         }
+    }
+
+    /** Rutas o métodos inexistentes (p. ej. GET /) conservan su 404/405 en vez de convertirse en 500. */
+    @ExceptionHandler(ResponseStatusException::class)
+    fun status(e: ResponseStatusException, exchange: ServerWebExchange): ProblemDetail {
+        exchange.attributes[ERROR_CODE_ATTRIBUTE] = "http_${e.statusCode.value()}"
+        return ProblemDetail.forStatus(e.statusCode).apply { setProperty("code", "http_${e.statusCode.value()}") }
     }
 
     @ExceptionHandler(Exception::class)

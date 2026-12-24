@@ -38,6 +38,8 @@ class EmissionFlowIT {
     companion object {
         private val pg = PostgreSQLContainer("postgres:17-alpine").apply { start() }
         val received = ConcurrentLinkedQueue<ByteArray>()
+        private val NOT_SUBSCRIBED: UUID = UUID.randomUUID()
+        private val CANCELED: UUID = UUID.randomUUID()
 
         /** SRI offline simulado: recepción RECIBIDA; autorización AUTORIZADO devolviendo la clave consultada. */
         private val sri = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
@@ -57,6 +59,10 @@ class EmissionFlowIT {
         private val management = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
             createContext("/token") { reply(it, """{"access_token":"svc","expires_in":300}""", "application/json") }
             createContext("/api/v1/organizations") {
+                // Organizaciones marcadas por la prueba como "sin el producto" o "canceladas".
+                val path = it.requestURI.path
+                if (path.contains(NOT_SUBSCRIBED.toString())) { it.sendResponseHeaders(404, -1); it.close(); return@createContext }
+                if (path.contains(CANCELED.toString())) { reply(it, """{"status":"CANCELED","grants":[]}""", "application/json"); return@createContext }
                 reply(it, """{"status":"ACTIVE","grants":[{"key":"module.einvoicing","boolValue":true},{"key":"einvoicing.issuers.max","intValue":1},{"key":"einvoicing.emission_points.max","intValue":1}]}""", "application/json")
             }
             createContext("/api/v1/usage/events") { reply(it, "{}", "application/json") }
@@ -106,6 +112,22 @@ class EmissionFlowIT {
     private fun id(c: WebTestClient, uri: String, body: Any): UUID =
         UUID.fromString(c.post().uri(uri).contentType(MediaType.APPLICATION_JSON).bodyValue(body).exchange()
             .expectStatus().isCreated.expectBody(Map::class.java).returnResult().responseBody!!["id"] as String)
+
+    @Test
+    fun `tener cuenta no basta - sin contratar el producto no se usa la API y cancelado solo consulta`() {
+        val stranger = client(NOT_SUBSCRIBED, "OWNER")
+        val body = mapOf("taxId" to "1790012345001", "legalName" to "SIN PLAN", "matrixAddress" to "QUITO", "environment" to 1)
+        stranger.get().uri("/api/v1/issuers").exchange().expectStatus().isEqualTo(402)
+        stranger.post().uri("/api/v1/issuers").contentType(MediaType.APPLICATION_JSON).bodyValue(body).exchange().expectStatus().isEqualTo(402)
+        stranger.get().uri("/api/v1/access").exchange().expectStatus().isOk.expectBody().jsonPath("$.level").isEqualTo("NONE")
+
+        val lapsed = client(CANCELED, "OWNER")
+        lapsed.get().uri("/api/v1/issuers").exchange().expectStatus().isOk
+        lapsed.post().uri("/api/v1/issuers").contentType(MediaType.APPLICATION_JSON).bodyValue(body).exchange().expectStatus().isEqualTo(402)
+        lapsed.get().uri("/api/v1/access").exchange().expectStatus().isOk.expectBody().jsonPath("$.level").isEqualTo("READ_ONLY")
+
+        client(orgA, "OWNER").get().uri("/api/v1/no-existe").exchange().expectStatus().isNotFound
+    }
 
     @Test
     fun `emision completa hasta AUTORIZADO con firma verificable, idempotencia, RBAC y aislamiento`() {
