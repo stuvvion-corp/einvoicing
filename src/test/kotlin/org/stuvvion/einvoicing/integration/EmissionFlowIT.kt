@@ -104,6 +104,7 @@ class EmissionFlowIT {
     }
     @Autowired lateinit var db: DatabaseClient
     @Autowired lateinit var expiry: CertificateExpiryWatcher
+    @Autowired lateinit var recurringService: org.stuvvion.einvoicing.recurring.RecurringService
 
     private val orgA = UUID.randomUUID()
     private fun client(org: UUID, role: String) = web.mutateWith(mockJwt().jwt { it.subject("user-$role").claim("org_id", org.toString()).claim("role", role) })
@@ -185,6 +186,33 @@ class EmissionFlowIT {
         // Aislamiento: otra organización no ve el documento ni el emisor.
         val other = client(UUID.randomUUID(), "OWNER")
         other.get().uri("/api/v1/invoices/$docId").exchange().expectStatus().isNotFound
+
+        // Marca del emisor y factura recurrente: SQL real y emisión por el programador.
+        val issuerId = db.sql("SELECT issuer_id FROM einvoicing.fiscal_document WHERE id = :i").bind("i", UUID.fromString(docId.toString()))
+            .map { r -> r.get("issuer_id", UUID::class.java)!! }.one().block()!!
+        client(orgA, "OWNER").put().uri("/api/v1/issuers/$issuerId/branding").contentType(MediaType.APPLICATION_JSON)
+            .bodyValue(mapOf("email" to "ventas@tienda.ec", "phone" to "099")).exchange().expectStatus().isOk
+        member.get().uri("/api/v1/issuers/$issuerId/branding").exchange().expectStatus().isOk.expectBody().jsonPath("$.email").isEqualTo("ventas@tienda.ec")
+        val today = LocalDate.now(java.time.ZoneId.of("America/Guayaquil")).toString()
+        val recurring = mapOf("name" to "Mensualidad", "frequency" to "MONTHLY", "start" to today, "invoice" to mapOf(
+            "emissionPointId" to point, "issueDate" to today, "buyer" to mapOf("idType" to "07", "id" to "9999999999999", "name" to "CONSUMIDOR FINAL"),
+            "lines" to listOf(mapOf("mainCode" to "A", "description" to "Servicio", "quantity" to 1, "unitPrice" to 10, "vat" to "FIFTEEN")),
+            "payments" to listOf(mapOf("method" to "01", "total" to 11.50)),
+        ))
+        id(member, "/api/v1/recurring-invoices", recurring)
+        kotlinx.coroutines.runBlocking { recurringService.runDue(); recurringService.runDue() }
+        member.get().uri("/api/v1/recurring-invoices").exchange().expectStatus().isOk.expectBody()
+            .jsonPath("$[0].lastDocumentId").isNotEmpty.jsonPath("$[0].lastError").isEmpty
+            .jsonPath("$[0].nextRun").isEqualTo(LocalDate.parse(today).plusMonths(1).toString())
+
+        // Proforma: numerada, en PDF y convertible una sola vez.
+        val quoteId = id(member, "/api/v1/quotes", mapOf("validUntil" to today, "invoice" to recurring["invoice"]))
+        val pdf = member.get().uri("/api/v1/quotes/$quoteId/pdf").exchange().expectStatus().isOk.expectBody().returnResult().responseBody!!
+        assertEquals("%PDF", String(pdf.copyOf(4)))
+        fun convert() = member.post().uri("/api/v1/quotes/$quoteId/invoice").exchange().expectStatus().isOk
+            .expectBody(Map::class.java).returnResult().responseBody!!["documentId"]
+        assertEquals(convert(), convert())
+        member.delete().uri("/api/v1/quotes/$quoteId").exchange().expectStatus().isNotFound
         other.get().uri("/api/v1/issuers/$issuer/certificate").exchange().expectStatus().isNotFound
 
         // Avisos de caducidad persistidos e idempotentes.

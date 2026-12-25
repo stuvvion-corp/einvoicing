@@ -22,6 +22,12 @@ object InvoiceValidator {
             if (l.quantity.scale() > 6) v += "lines[$i].quantity admite hasta 6 decimales"
             if (l.unitPrice.scale() > 6) v += "lines[$i].unitPrice admite hasta 6 decimales"
             if (l.discount.signum() < 0) v += "lines[$i].discount no puede ser negativo"
+            l.auxiliaryCode?.let { if (it.isBlank() || it.length > 25) v += "lines[$i].auxiliaryCode admite de 1 a 25 caracteres" }
+            l.ice?.let {
+                if (!it.code.matches(Regex("^3[0-9]{3}$"))) v += "lines[$i].ice.code debe ser un código de la Tabla 18 (3000-3999)"
+                if (it.rate.signum() < 0 || it.rate.scale() > 2 || it.rate.precision() - it.rate.scale() > 3) v += "lines[$i].ice.rate fuera de rango (hasta 2 decimales)"
+            }
+            l.bottles?.let { if (it.signum() <= 0 || it.stripTrailingZeros().scale() > 0) v += "lines[$i].bottles debe ser un entero mayor que 0" }
         }
         totals.lines.forEachIndexed { i, c ->
             if (c.netTotal.signum() < 0) v += "lines[$i]: el descuento excede el valor de la línea"
@@ -51,6 +57,7 @@ object InvoiceValidator {
         val used = data.additionalInfo.size + (if (data.buyer.email.isNullOrBlank()) 0 else 1) + 1
         if (used > MAX_ADDITIONAL) v += "additionalInfo admite hasta ${MAX_ADDITIONAL - 1 - (if (data.buyer.email.isNullOrBlank()) 0 else 1)} campos propios (el cupo incluye 'RUC Proveedor'${if (data.buyer.email.isNullOrBlank()) "" else " y el email"})"
         if (data.currency.isBlank()) v += "currency vacío"
+        data.plate?.let { if (!it.matches(Regex("^[A-Z0-9]{3,10}$"))) v += "plate: letras mayúsculas y números sin espacios ni guiones (3 a 10)" }
         if (v.isNotEmpty()) throw ValidationException(v)
     }
 }

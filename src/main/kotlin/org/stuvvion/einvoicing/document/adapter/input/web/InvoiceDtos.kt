@@ -1,5 +1,6 @@
 package org.stuvvion.einvoicing.document.adapter.input.web
 
+import org.stuvvion.einvoicing.document.domain.model.IceTax
 import jakarta.validation.Valid
 import jakarta.validation.constraints.*
 import org.stuvvion.einvoicing.document.domain.model.*
@@ -23,6 +24,9 @@ data class LineRequest(
     @field:NotNull val unitPrice: BigDecimal,
     val discount: BigDecimal = BigDecimal.ZERO,
     @field:NotNull val vat: IvaRate,
+    @field:Size(max = 25) val auxiliaryCode: String? = null,
+    val ice: IceTax? = null,
+    val bottles: BigDecimal? = null,
 )
 
 data class PaymentRequest(
@@ -40,12 +44,13 @@ data class EmitInvoiceRequest(
     @field:NotEmpty @field:Size(max = 20) val payments: List<@Valid PaymentRequest>,
     @field:Size(max = 15) val additionalInfo: Map<@Size(max = 300) String, @Size(max = 300) String> = emptyMap(),
     val tip: BigDecimal = BigDecimal.ZERO,
+    @field:Size(max = 10) val plate: String? = null,
 ) {
     fun toDomain() = InvoiceData(
         issueDate, Buyer(buyer.idType, buyer.id, buyer.name, buyer.address, buyer.email),
-        lines.map { InvoiceLine(it.mainCode, it.description, it.quantity, it.unitPrice, it.discount, it.vat) },
+        lines.map { InvoiceLine(it.mainCode, it.description, it.quantity, it.unitPrice, it.discount, it.vat, it.auxiliaryCode?.takeIf(String::isNotBlank), it.ice, it.bottles) },
         payments.map { Payment(it.method, it.total, it.term, it.termUnit) },
-        additionalInfo, tip,
+        additionalInfo, tip, plate = plate?.takeIf(String::isNotBlank),
     )
 }
 
@@ -72,5 +77,7 @@ data class DocumentResponse(
         )
     }
 }
+
+data class ResendEmailRequest(@field:Email @field:Size(max = 254) val to: String? = null)
 
 data class DocumentPage(val items: List<DocumentResponse>, val nextCursor: String?)

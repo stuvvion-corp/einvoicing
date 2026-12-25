@@ -1,5 +1,6 @@
 package org.stuvvion.einvoicing.document.adapter.output.xml
 
+import org.stuvvion.einvoicing.issuer.branding.IssuerBranding
 import org.springframework.stereotype.Component
 import org.stuvvion.einvoicing.document.application.port.output.RideRenderer
 import org.stuvvion.einvoicing.provider.ProviderInfo
@@ -14,7 +15,7 @@ import org.w3c.dom.Element
 @Component
 class RideRendererAdapter(private val provider: ProviderInfo) : RideRenderer {
 
-    override fun renderHtml(xml: ByteArray): ByteArray {
+    override fun renderHtml(xml: ByteArray, branding: IssuerBranding?): ByteArray {
         val outer = SecureXml.parse(xml)
         // El artefacto autorizado es <autorizacion> con el comprobante firmado dentro de <comprobante>.
         val auth = outer.documentElement.takeIf { it.localName == "autorizacion" || it.tagName == "autorizacion" }
@@ -34,8 +35,16 @@ class RideRendererAdapter(private val provider: ProviderInfo) : RideRenderer {
             .append("</title><style>body{font:12px Arial,sans-serif;margin:24px;color:#111}table{border-collapse:collapse;width:100%}")
             .append("td,th{border:1px solid #999;padding:4px;text-align:left}.r{text-align:right}.box{border:1px solid #999;padding:8px;margin-bottom:8px}")
             .append(".prov{background:#f3f3f3}.warn{color:#a00;font-weight:bold}</style></head><body>")
-        sb.append("<div class=\"box\"><b>").append(e(tx(infoT, "razonSocial"))).append("</b><br/>RUC: ").append(e(tx(infoT, "ruc")))
-            .append("<br/>Dir. Matriz: ").append(e(tx(infoT, "dirMatriz"))).append("</div>")
+        sb.append("<div class=\"box\">")
+        branding?.logo?.let {
+            sb.append("<img alt=\"Logo del emisor\" style=\"max-height:70px;max-width:240px\" src=\"data:").append(e(branding.logoType ?: "image/png"))
+                .append(";base64,").append(java.util.Base64.getEncoder().encodeToString(it)).append("\"/><br/>")
+        }
+        sb.append("<b>").append(e(tx(infoT, "razonSocial"))).append("</b><br/>RUC: ").append(e(tx(infoT, "ruc")))
+            .append("<br/>Dir. Matriz: ").append(e(tx(infoT, "dirMatriz")))
+        listOfNotNull(branding?.phone, branding?.email, branding?.website).takeIf { it.isNotEmpty() }
+            ?.let { sb.append("<br/>").append(it.joinToString(" · ") { v -> e(v) }) }
+        sb.append("</div>")
         sb.append("<div class=\"box\"><b>").append(if (credit != null) "NOTA DE CRÉDITO" else "FACTURA").append("</b> No. ").append(e(tx(infoT, "estab"))).append('-').append(e(tx(infoT, "ptoEmi")))
             .append('-').append(e(tx(infoT, "secuencial")))
             .append("<br/>Ambiente: ").append(if (tx(infoT, "ambiente") == "2") "PRODUCCIÓN" else "PRUEBAS")
@@ -46,6 +55,7 @@ class RideRendererAdapter(private val provider: ProviderInfo) : RideRenderer {
         sb.append("</div>")
         sb.append("<div class=\"box\">Fecha de emisión: ").append(e(tx(infoF, "fechaEmision")))
             .append("<br/>Cliente: ").append(e(tx(infoF, "razonSocialComprador"))).append(" — ").append(e(tx(infoF, "identificacionComprador")))
+        tx(infoF, "placa").takeIf { it.isNotEmpty() }?.let { sb.append("<br/>Placa: ").append(e(it)) }
         if (credit != null) sb.append("<br/>Comprobante que modifica: ").append(e(tx(credit, "numDocModificado"))).append(" del ").append(e(tx(credit, "fechaEmisionDocSustento")))
             .append("<br/>Motivo: ").append(e(tx(credit, "motivo")))
         sb.append("</div>")
@@ -60,7 +70,8 @@ class RideRendererAdapter(private val provider: ProviderInfo) : RideRenderer {
         elements(child(infoF, "totalConImpuestos"), "totalImpuesto").forEach { t ->
             // La nota de crédito no lleva la tarifa en los totales, solo en cada detalle.
             val rate = tx(t, "tarifa")
-            sb.append("<tr><td>IVA ").append(if (rate.isEmpty()) "" else e(rate) + "% ").append("(base ").append(e(tx(t, "baseImponible"))).append(")</td><td class=\"r\">").append(e(tx(t, "valor"))).append("</td></tr>")
+            val name = when (tx(t, "codigo")) { "3" -> "ICE "; "5" -> "IRBPNR "; else -> "IVA " }
+            sb.append("<tr><td>").append(name).append(if (rate.isEmpty()) "" else e(rate) + "% ").append("(base ").append(e(tx(t, "baseImponible"))).append(")</td><td class=\"r\">").append(e(tx(t, "valor"))).append("</td></tr>")
         }
         sb.append("<tr><td><b>").append(if (credit != null) "Valor de la modificación" else "Importe total").append("</b></td><td class=\"r\"><b>").append(e(tx(infoF, if (credit != null) "valorModificacion" else "importeTotal"))).append("</b></td></tr></table>")
         val extras = elements(child(root, "infoAdicional"), "campoAdicional").filter { it.getAttribute("nombre") != ProviderInfo.FIELD_NAME }
@@ -81,8 +92,8 @@ class RideRendererAdapter(private val provider: ProviderInfo) : RideRenderer {
     }
 
     /** PDF del RIDE: mismo XHTML renderizado con OpenHTMLtoPDF. Sin acceso a red ni a archivos: todo el contenido es el documento. */
-    override fun renderPdf(xml: ByteArray): ByteArray {
-        val html = String(renderHtml(xml), Charsets.UTF_8)
+    override fun renderPdf(xml: ByteArray, branding: IssuerBranding?): ByteArray {
+        val html = String(renderHtml(xml, branding), Charsets.UTF_8)
         return java.io.ByteArrayOutputStream().use { out ->
             com.openhtmltopdf.pdfboxout.PdfRendererBuilder().useFastMode().withHtmlContent(html, null).toStream(out).run()
             out.toByteArray()

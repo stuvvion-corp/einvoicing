@@ -44,4 +44,20 @@ class InvoiceCalculatorTest {
         val d = data("100").copy(buyer = Buyer("07", "1234567890", "CONSUMIDOR FINAL"))
         assertFailsWith<ValidationException> { InvoiceValidator.validate(d, InvoiceCalculator.calculate(d)) }
     }
+
+    @Test fun `el ICE forma parte de la base del IVA y el IRBPNR no`() {
+        val line = InvoiceLine("L1", "Licor", BigDecimal("10"), BigDecimal("10"), BigDecimal.ZERO, IvaRate.FIFTEEN,
+            ice = IceTax("3031", BigDecimal("75")), bottles = BigDecimal("10"))
+        val t = InvoiceCalculator.calculate(InvoiceData(java.time.LocalDate.of(2026, 12, 25), Buyer("07", "9999999999999", "CF"), listOf(line), emptyList()))
+        assertEquals(listOf("2", "3", "5"), t.taxTotals.map { it.taxCode })
+        assertEquals(listOf(BigDecimal("26.25"), BigDecimal("75.00"), BigDecimal("0.20")), t.taxTotals.map { it.amount })
+        assertEquals(BigDecimal("175.00"), t.taxTotals.first().base)
+        assertEquals(BigDecimal("201.45"), t.grandTotal)
+    }
+
+    @Test fun `el ICE especifico se calcula por unidad`() {
+        val line = InvoiceLine("F1", "Funda", BigDecimal("3"), BigDecimal.ZERO, BigDecimal.ZERO, IvaRate.ZERO, ice = IceTax("3680", BigDecimal("0.10"), specific = true))
+        val t = InvoiceCalculator.calculate(InvoiceData(java.time.LocalDate.of(2026, 12, 25), Buyer("07", "9999999999999", "CF"), listOf(line), emptyList()))
+        assertEquals(BigDecimal("0.30"), t.grandTotal)
+    }
 }

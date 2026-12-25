@@ -12,7 +12,7 @@ import java.time.format.DateTimeFormatter
 /**
  * Genera el XML de factura con el orden de elementos del XSD (validado en pruebas contra factura_V1.1.0.xsd).
  * Se construye como texto con escape estricto para no depender de un serializador que reordene o agregue prefijos.
- * Solo factura 1.1.0 sin ICE/IRBPNR; otros comprobantes y versiones: PENDIENTE (ver docs/21).
+ * Factura 1.1.0 con IVA, ICE e IRBPNR, y placa/código auxiliar de transporte (ficha 2.35, Anexo 25).
  */
 @Component
 class InvoiceXmlBuilderAdapter(private val provider: ProviderInfo) : InvoiceXmlBuilder {
@@ -66,6 +66,7 @@ class InvoiceXmlBuilderAdapter(private val provider: ProviderInfo) : InvoiceXmlB
         tag(sb, 4, "propina", m2(totals.tip))
         tag(sb, 4, "importeTotal", m2(totals.grandTotal))
         tag(sb, 4, "moneda", data.currency)
+        data.plate?.let { tag(sb, 4, "placa", it) }
         sb.append("    <pagos>\n")
         data.payments.forEach { p ->
             sb.append("      <pago>\n")
@@ -83,18 +84,23 @@ class InvoiceXmlBuilderAdapter(private val provider: ProviderInfo) : InvoiceXmlB
             val l = c.line
             sb.append("    <detalle>\n")
             tag(sb, 6, "codigoPrincipal", l.mainCode)
+            l.auxiliaryCode?.let { tag(sb, 6, "codigoAuxiliar", it) }
             tag(sb, 6, "descripcion", l.description)
             tag(sb, 6, "cantidad", m6(l.quantity))
             tag(sb, 6, "precioUnitario", m6(l.unitPrice))
             tag(sb, 6, "descuento", m2(l.discount))
             tag(sb, 6, "precioTotalSinImpuesto", m2(c.netTotal))
-            sb.append("      <impuestos>\n        <impuesto>\n")
-            tag(sb, 10, "codigo", c.tax.taxCode)
-            tag(sb, 10, "codigoPorcentaje", c.tax.percentCode)
-            tag(sb, 10, "tarifa", m2(c.tax.rate))
-            tag(sb, 10, "baseImponible", m2(c.tax.base))
-            tag(sb, 10, "valor", m2(c.tax.amount))
-            sb.append("        </impuesto>\n      </impuestos>\n")
+            sb.append("      <impuestos>\n")
+            c.taxes.forEach { t ->
+                sb.append("        <impuesto>\n")
+                tag(sb, 10, "codigo", t.taxCode)
+                tag(sb, 10, "codigoPorcentaje", t.percentCode)
+                tag(sb, 10, "tarifa", m2(t.rate))
+                tag(sb, 10, "baseImponible", m2(t.base))
+                tag(sb, 10, "valor", m2(t.amount))
+                sb.append("        </impuesto>\n")
+            }
+            sb.append("      </impuestos>\n")
             sb.append("    </detalle>\n")
         }
         sb.append("  </detalles>\n")

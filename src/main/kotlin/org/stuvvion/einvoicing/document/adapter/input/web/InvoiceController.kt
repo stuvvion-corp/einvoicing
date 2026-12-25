@@ -1,5 +1,6 @@
 package org.stuvvion.einvoicing.document.adapter.input.web
 
+import org.springframework.web.bind.annotation.ResponseStatus
 import jakarta.validation.Valid
 import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
@@ -24,7 +25,14 @@ class InvoiceController(
     private val emit: EmitInvoiceUseCase,
     private val query: QueryDocumentUseCase,
     private val rideUseCase: org.stuvvion.einvoicing.document.application.port.input.RenderRideUseCase,
+    private val mailer: org.stuvvion.einvoicing.document.application.port.output.DocumentMailer,
 ) {
+    /** Reenvía XML y RIDE de un comprobante autorizado. Sin `to` usa el correo del comprador que va en el comprobante. */
+    @PostMapping("/{id}/email")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    suspend fun email(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: UUID, @Valid @RequestBody body: ResendEmailRequest) =
+        mailer.resend(ctx(jwt, null).organizationId, id, body.to)
+
     @PostMapping(consumes = [MediaType.APPLICATION_JSON_VALUE])
     suspend fun create(
         @AuthenticationPrincipal jwt: Jwt,

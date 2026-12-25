@@ -18,13 +18,20 @@ object OutboxTopics { const val USAGE_REPORT = "usage.report"; const val WEBHOOK
 interface WebhookNotifier { suspend fun notifyDocument(org: java.util.UUID, documentId: java.util.UUID) }
 
 /** Envío del comprobante autorizado al comprador. No hace nada si no hay correo o el correo no está configurado; lanza ante fallo transitorio. */
-interface DocumentMailer { suspend fun mailAuthorized(org: java.util.UUID, documentId: java.util.UUID) }
+interface DocumentMailer {
+    suspend fun mailAuthorized(org: java.util.UUID, documentId: java.util.UUID)
+    /** Envío pedido por una persona; [to] sustituye al correo del comprobante. */
+    suspend fun resend(org: java.util.UUID, documentId: java.util.UUID, to: String? = null)
+}
 
 class MailAttachment(val filename: String, val content: ByteArray)
 interface DocumentMailSender {
     val configured: Boolean
     /** @param idempotencyKey evita duplicados si la outbox reintenta tras un fallo ambiguo. */
-    suspend fun send(to: String, subject: String, html: String, text: String, attachments: List<MailAttachment>, idempotencyKey: String)
+    suspend fun send(
+        to: String, subject: String, html: String, text: String, attachments: List<MailAttachment>, idempotencyKey: String,
+        fromName: String? = null, replyTo: String? = null,
+    )
 }
 
 /** Obtiene el correo del comprador desde el XML (comprobante o respuesta de autorización). */
