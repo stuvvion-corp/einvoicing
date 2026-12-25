@@ -68,4 +68,14 @@ class InvoiceXmlGoldenTest {
         val x = InvoiceXmlBuilderAdapter(provider).build(issuer, est, point, doc, d, InvoiceCalculator.calculate(d)).toString(Charsets.UTF_8)
         assertTrue(x.contains("A &amp; B &lt;C&gt;"))
     }
+
+    @Test fun `ICE, IRBPNR, placa y codigo auxiliar validan contra el xsd`() {
+        val line = data.lines.single().copy(auxiliaryCode = "H492001", ice = IceTax("3031", BigDecimal("75")), bottles = BigDecimal("6"))
+        val d = data.copy(lines = listOf(line), plate = "PCM4567")
+        val bytes = InvoiceXmlBuilderAdapter(provider).build(issuer, est, point, doc, d, InvoiceCalculator.calculate(d))
+        val errors = XsdValidatorAdapter().validate(bytes, "1.1.0")
+        assertTrue(errors.isEmpty(), errors.joinToString("\n"))
+        val x = bytes.toString(Charsets.UTF_8)
+        assertTrue(x.contains("<codigoAuxiliar>H492001</codigoAuxiliar>") && x.contains("<placa>PCM4567</placa>") && x.contains("<codigoPorcentaje>3031</codigoPorcentaje>"))
+    }
 }

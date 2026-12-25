@@ -19,23 +19,31 @@ object InvoiceCalculator {
     fun calculate(data: InvoiceData): InvoiceTotals {
         val calculated = data.lines.map { line ->
             val net = money(line.quantity.multiply(line.unitPrice).subtract(line.discount))
+            val ice = line.ice?.let { i ->
+                if (i.specific) LineTax(ExtraTaxes.ICE_CODE, i.code, i.rate, line.quantity, money(line.quantity.multiply(i.rate)))
+                else LineTax(ExtraTaxes.ICE_CODE, i.code, i.rate, net, money(net.multiply(i.rate).divide(HUNDRED)))
+            }
+            val irbpnr = line.bottles?.let {
+                LineTax(ExtraTaxes.IRBPNR_CODE, ExtraTaxes.IRBPNR_PERCENT_CODE, ExtraTaxes.IRBPNR_PER_BOTTLE, it, money(it.multiply(ExtraTaxes.IRBPNR_PER_BOTTLE)))
+            }
             val rate = line.vat.percent
-            val tax = money(net.multiply(rate).divide(HUNDRED))
-            CalculatedLine(line, net, LineTax(IvaRate.IVA_TAX_CODE, line.vat.percentCode, rate, net, tax))
+            val base = if (ice == null) net else net.add(ice.amount)
+            val tax = money(base.multiply(rate).divide(HUNDRED))
+            CalculatedLine(line, net, LineTax(IvaRate.IVA_TAX_CODE, line.vat.percentCode, rate, base, tax), listOfNotNull(ice, irbpnr))
         }
         val subtotal = money(calculated.fold(BigDecimal.ZERO) { a, c -> a.add(c.netTotal) })
         val discount = money(data.lines.fold(BigDecimal.ZERO) { a, l -> a.add(l.discount) })
-        val groups = calculated.groupBy { it.tax.percentCode }
-            .map { (code, items) ->
+        val groups = calculated.flatMap { it.taxes }.groupBy { it.taxCode to it.percentCode }
+            .map { (key, items) ->
                 TaxTotal(
-                    taxCode = IvaRate.IVA_TAX_CODE,
-                    percentCode = code,
-                    rate = items.first().tax.rate,
-                    base = money(items.fold(BigDecimal.ZERO) { a, c -> a.add(c.tax.base) }),
-                    amount = money(items.fold(BigDecimal.ZERO) { a, c -> a.add(c.tax.amount) }),
+                    taxCode = key.first,
+                    percentCode = key.second,
+                    rate = items.first().rate,
+                    base = money(items.fold(BigDecimal.ZERO) { a, t -> a.add(t.base) }),
+                    amount = money(items.fold(BigDecimal.ZERO) { a, t -> a.add(t.amount) }),
                 )
             }
-            .sortedBy { it.percentCode.toInt() }
+            .sortedWith(compareBy({ it.taxCode.toInt() }, { it.percentCode.toInt() }))
         val taxSum = groups.fold(BigDecimal.ZERO) { a, g -> a.add(g.amount) }
         val tip = money(data.tip)
         val grand = money(subtotal.add(taxSum).add(tip))

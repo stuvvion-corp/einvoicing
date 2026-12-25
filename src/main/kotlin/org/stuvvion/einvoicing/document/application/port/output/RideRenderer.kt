@@ -1,10 +1,12 @@
 package org.stuvvion.einvoicing.document.application.port.output
 
+import org.stuvvion.einvoicing.issuer.branding.IssuerBranding
+
 /** Genera la representación impresa (RIDE) a partir del XML del comprobante. */
 interface RideRenderer {
     /** @param xml XML firmado o `<autorizacion>` devuelto por el SRI. Devuelve HTML UTF-8. */
-    fun renderHtml(xml: ByteArray): ByteArray
+    fun renderHtml(xml: ByteArray, branding: IssuerBranding? = null): ByteArray
 
     /** Igual que [renderHtml] pero en PDF (con código de barras de la clave de acceso). */
-    fun renderPdf(xml: ByteArray): ByteArray
+    fun renderPdf(xml: ByteArray, branding: IssuerBranding? = null): ByteArray
 }

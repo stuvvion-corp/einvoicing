@@ -5,7 +5,7 @@ import java.time.LocalDate
 
 /**
  * Tarifas de IVA según la Tabla 17 de la ficha técnica v2.32: (codigoPorcentaje -> tarifa).
- * El impuesto IVA usa `codigo` = 2. ICE/IRBPNR no están soportados todavía (PENDIENTE).
+ * El impuesto IVA usa `codigo` = 2; el ICE `3` (Tabla 18, forma parte de la base del IVA) y el IRBPNR `5`.
  */
 enum class IvaRate(val percentCode: String, val percent: BigDecimal) {
     ZERO("0", BigDecimal("0")),
@@ -39,7 +39,25 @@ data class InvoiceLine(
     val unitPrice: BigDecimal,
     val discount: BigDecimal = BigDecimal.ZERO,
     val vat: IvaRate,
+    /** `codigoAuxiliar`; obligatorio en transporte comercial (Anexo 25: H492001 / H492002). */
+    val auxiliaryCode: String? = null,
+    val ice: IceTax? = null,
+    /** Número de botellas plásticas no retornables gravadas con IRBPNR. */
+    val bottles: BigDecimal? = null,
 )
+
+/**
+ * ICE de una línea. El código y la tarifa los indica quien emite (cambian cada año por resolución).
+ * Ad valórem: [rate] es porcentaje sobre el valor neto. Específico: [rate] es el valor por unidad.
+ */
+data class IceTax(val code: String, val rate: BigDecimal, val specific: Boolean = false)
+
+object ExtraTaxes {
+    const val ICE_CODE = "3"
+    const val IRBPNR_CODE = "5"
+    const val IRBPNR_PERCENT_CODE = "5001"
+    val IRBPNR_PER_BOTTLE = BigDecimal("0.02")
+}
 
 data class Payment(
     /** Código de forma de pago (Tabla de la ficha). Catálogo completo: POR VALIDAR. */
@@ -58,13 +76,18 @@ data class InvoiceData(
     val additionalInfo: Map<String, String> = emptyMap(),
     val tip: BigDecimal = BigDecimal.ZERO,
     val currency: String = "DOLAR",
+    /** Placa del vehículo (Anexo 25, operadoras de transporte comercial). */
+    val plate: String? = null,
 )
 
 data class TaxTotal(val taxCode: String, val percentCode: String, val rate: BigDecimal, val base: BigDecimal, val amount: BigDecimal)
 
 data class LineTax(val taxCode: String, val percentCode: String, val rate: BigDecimal, val base: BigDecimal, val amount: BigDecimal)
 
-data class CalculatedLine(val line: InvoiceLine, val netTotal: BigDecimal, val tax: LineTax)
+data class CalculatedLine(val line: InvoiceLine, val netTotal: BigDecimal, val tax: LineTax, val extraTaxes: List<LineTax> = emptyList()) {
+    /** En el orden en que van al XML: IVA, ICE, IRBPNR. */
+    val taxes: List<LineTax> get() = listOf(tax) + extraTaxes
+}
 
 data class InvoiceTotals(
     val lines: List<CalculatedLine>,

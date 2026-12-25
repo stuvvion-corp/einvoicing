@@ -48,4 +48,23 @@ class RideRendererTest {
         assertTrue(pdf.size > 1500)
         assertTrue(String(r.renderHtml(xml(razon = "&lt;script&gt;x&lt;/script&gt;"))).contains("&lt;script&gt;"))
     }
+
+    @Test fun `el PDF admite logo y contacto del emisor`() {
+        val png = java.io.ByteArrayOutputStream().also {
+            javax.imageio.ImageIO.write(java.awt.image.BufferedImage(20, 10, java.awt.image.BufferedImage.TYPE_INT_RGB), "png", it)
+        }.toByteArray()
+        val b = org.stuvvion.einvoicing.issuer.branding.IssuerBranding(png, org.stuvvion.einvoicing.issuer.branding.IssuerBranding.logoType(png), "a@b.ec", "099", null)
+        val html = String(r.renderHtml(xml(), b))
+        assertTrue(html.contains("data:image/png;base64,") && html.contains("a@b.ec"))
+        assertTrue(String(r.renderPdf(xml(), b).copyOf(5)) == "%PDF-")
+    }
+
+    @Test fun `el cuerpo web con ICE se interpreta`() {
+        val body = """{"emissionPointId":"00000000-0000-0000-0000-000000000001","issueDate":"2026-12-25","buyer":{"idType":"07","id":"9999999999999","name":"CF"},
+            "lines":[{"mainCode":"A","description":"a","quantity":1,"unitPrice":10,"discount":0,"vat":"FIFTEEN","ice":{"code":"3031","rate":75},"bottles":2}],
+            "payments":[{"method":"01","total":20.17}],"plate":null}"""
+        val request = tools.jackson.module.kotlin.jacksonObjectMapper()
+            .readValue(body, org.stuvvion.einvoicing.document.adapter.input.web.EmitInvoiceRequest::class.java)
+        assertTrue(request.toDomain().lines.single().ice!!.code == "3031")
+    }
 }

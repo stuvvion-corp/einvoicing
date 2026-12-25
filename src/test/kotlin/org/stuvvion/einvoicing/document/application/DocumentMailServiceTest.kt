@@ -1,5 +1,9 @@
 package org.stuvvion.einvoicing.document.application
 
+import org.stuvvion.einvoicing.shared.ConflictException
+import org.stuvvion.einvoicing.issuer.domain.model.Issuer
+import org.stuvvion.einvoicing.issuer.branding.IssuerBrandingRepository
+import org.stuvvion.einvoicing.issuer.branding.IssuerBranding
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
@@ -41,15 +45,37 @@ class DocumentMailServiceTest {
             "05", "1710034065", "X", BigDecimal.TEN, 0, null, null, null, 3, Instant.now(), Instant.now())
     }
     class Sender(override val configured: Boolean) : DocumentMailSender {
-        val sent = mutableListOf<Pair<String, List<String>>>(); var key = ""
-        override suspend fun send(to: String, subject: String, html: String, text: String, attachments: List<MailAttachment>, idempotencyKey: String) {
-            sent += to to attachments.map { it.filename }; key = idempotencyKey
+        val sent = mutableListOf<Pair<String, List<String>>>(); var key = ""; var from: String? = null; var reply: String? = null
+        override suspend fun send(to: String, subject: String, html: String, text: String, attachments: List<MailAttachment>, idempotencyKey: String, fromName: String?, replyTo: String?) {
+            sent += to to attachments.map { it.filename }; key = idempotencyKey; from = fromName; reply = replyTo
         }
     }
     private fun svc(d: FiscalDocument, xml: ByteArray?, s: DocumentMailSender): DocumentMailService {
         val docs = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(DocumentRepository::class.java)) { _, m, _ -> if (m.name == "findById") d else throw UnsupportedOperationException() } as DocumentRepository
         val arts = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(ArtifactRepository::class.java)) { _, m, _ -> if (m.name == "latest") xml else throw UnsupportedOperationException() } as ArtifactRepository
-        return DocumentMailService(docs, arts, object : RideRenderer { override fun renderHtml(xml: ByteArray) = "<html/>".toByteArray(); override fun renderPdf(xml: ByteArray) = "%PDF-".toByteArray() }, s, BuyerEmailExtractorAdapter())
+        val brandings = object : IssuerBrandingRepository {
+            override suspend fun find(org: UUID, issuerId: UUID) = IssuerBranding(null, null, "ventas@tienda.ec", null, null)
+            override suspend fun save(org: UUID, issuerId: UUID, branding: IssuerBranding) = true
+        }
+        val issuers = object : IssuerRepository by (Proxy.newProxyInstance(javaClass.classLoader, arrayOf(IssuerRepository::class.java)) { _, _, _ -> throw UnsupportedOperationException() } as IssuerRepository) {
+            override suspend fun findIssuer(org: UUID, id: UUID) =
+                Issuer(id, org, "1790000000001", "Tienda SA", "La Tienda", "Quito", false, null, null, null, SriEnvironment.TEST, true)
+        }
+        val ride = object : RideRenderer {
+            override fun renderHtml(xml: ByteArray, branding: IssuerBranding?) = "<html/>".toByteArray()
+            override fun renderPdf(xml: ByteArray, branding: IssuerBranding?) = "%PDF-".toByteArray()
+        }
+        return DocumentMailService(docs, arts, ride, s, BuyerEmailExtractorAdapter(), brandings, issuers, java.time.Clock.systemUTC())
+    }
+
+    @Test fun `reenvia a otro correo con el nombre del emisor y solo si esta autorizado`() = runBlocking {
+        val d = doc(DocumentState.AUTHORIZED); val s = Sender(true)
+        svc(d, auth(fa("c@d.com")).toByteArray(), s).resend(org, d.id, "otro@d.com")
+        assertEquals("otro@d.com", s.sent.single().first)
+        assertEquals("La Tienda", s.from); assertEquals("ventas@tienda.ec", s.reply)
+        val n = doc(DocumentState.NOT_AUTHORIZED)
+        assertThrows(ConflictException::class.java) { runBlocking { svc(n, null, Sender(true)).resend(org, n.id, null) } }
+        Unit
     }
 
     @Test fun `envia XML y RIDE con clave de idempotencia estable`() = runBlocking {

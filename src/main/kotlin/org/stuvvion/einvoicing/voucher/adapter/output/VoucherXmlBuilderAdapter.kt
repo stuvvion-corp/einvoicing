@@ -76,8 +76,9 @@ class VoucherXmlBuilderAdapter(private val provider: ProviderInfo) : VoucherXmlB
         t.lines.forEach { l ->
             w.open("detalle"); w.t("codigoInterno", l.line.mainCode); w.t("descripcion", l.line.description)
             w.t("cantidad", m6(l.line.quantity)); w.t("precioUnitario", m6(l.line.unitPrice)); w.t("descuento", m2(l.line.discount)); w.t("precioTotalSinImpuesto", m2(l.netTotal))
-            w.open("impuestos"); w.open("impuesto"); w.t("codigo", l.tax.taxCode); w.t("codigoPorcentaje", l.tax.percentCode); w.t("tarifa", m2(l.tax.rate)); w.t("baseImponible", m2(l.tax.base)); w.t("valor", m2(l.tax.amount))
-            w.close("impuesto"); w.close("impuestos"); w.close("detalle")
+            w.open("impuestos")
+            l.taxes.forEach { x -> w.open("impuesto"); w.t("codigo", x.taxCode); w.t("codigoPorcentaje", x.percentCode); w.t("tarifa", m2(x.rate)); w.t("baseImponible", m2(x.base)); w.t("valor", m2(x.amount)); w.close("impuesto") }
+            w.close("impuestos"); w.close("detalle")
         }
         w.close("detalles")
     }
@@ -151,8 +152,9 @@ class VoucherXmlBuilderAdapter(private val provider: ProviderInfo) : VoucherXmlB
         t.lines.forEach { l ->
             w.open("detalle"); w.t("codigoPrincipal", l.line.mainCode); w.t("descripcion", l.line.description); w.t("cantidad", m6(l.line.quantity)); w.t("precioUnitario", m6(l.line.unitPrice))
             w.t("descuento", m2(l.line.discount)); w.t("precioTotalSinImpuesto", m2(l.netTotal))
-            w.open("impuestos"); w.open("impuesto"); w.t("codigo", l.tax.taxCode); w.t("codigoPorcentaje", l.tax.percentCode); w.t("tarifa", m2(l.tax.rate)); w.t("baseImponible", m2(l.tax.base)); w.t("valor", m2(l.tax.amount))
-            w.close("impuesto"); w.close("impuestos"); w.close("detalle")
+            w.open("impuestos")
+            l.taxes.forEach { x -> w.open("impuesto"); w.t("codigo", x.taxCode); w.t("codigoPorcentaje", x.percentCode); w.t("tarifa", m2(x.rate)); w.t("baseImponible", m2(x.base)); w.t("valor", m2(x.amount)); w.close("impuesto") }
+            w.close("impuestos"); w.close("detalle")
         }
         w.close("detalles")
     }
