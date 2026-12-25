@@ -231,6 +231,17 @@ class EmissionFlowIT {
         report("reports/summary").expectBody().jsonPath("$.purchasesVat").isNotEmpty.jsonPath("$.salesVat").isNotEmpty
         val ats = String(report("reports/ats").expectBody().returnResult().responseBody!!)
         assert("<detalleCompras>" in ats && "<detalleVentas>" in ats) { ats }
+
+        // Claves de API: opera como MEMBER con el decodificador real; revocada deja de servir.
+        member.post().uri("/api/v1/api-keys").contentType(MediaType.APPLICATION_JSON).bodyValue(mapOf("name" to "tienda")).exchange().expectStatus().isForbidden
+        val created = owner.post().uri("/api/v1/api-keys").contentType(MediaType.APPLICATION_JSON).bodyValue(mapOf("name" to "tienda"))
+            .exchange().expectStatus().isCreated.expectBody(Map::class.java).returnResult().responseBody!!
+        val plain = WebTestClient.bindToApplicationContext(ctx).apply(org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers.springSecurity()).configureClient().build()
+        fun withKey() = plain.get().uri("/api/v1/invoices/$docId").header("Authorization", "Bearer ${created["key"]}").exchange()
+        withKey().expectStatus().isOk
+        plain.get().uri("/api/v1/api-keys").header("Authorization", "Bearer ${created["key"]}").exchange().expectStatus().isForbidden
+        owner.delete().uri("/api/v1/api-keys/${created["id"]}").exchange().expectStatus().isNoContent
+        withKey().expectStatus().isUnauthorized
         other.get().uri("/api/v1/issuers/$issuer/certificate").exchange().expectStatus().isNotFound
 
         // Avisos de caducidad persistidos e idempotentes.

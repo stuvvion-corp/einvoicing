@@ -1,6 +1,7 @@
 package org.stuvvion.einvoicing.config
 
 import org.springframework.context.annotation.Bean
+import org.stuvvion.einvoicing.apikey.ApiKeyService
 import org.springframework.context.annotation.Configuration
 import org.springframework.http.HttpMethod
 import org.springframework.security.config.annotation.web.reactive.EnableWebFluxSecurity
@@ -47,7 +48,10 @@ class SecurityConfig(private val props: EinvoicingProperties) {
         .build()
 
     @Bean
-    fun jwtDecoder(@org.springframework.beans.factory.annotation.Value("\${spring.security.oauth2.resourceserver.jwt.jwk-set-uri}") jwks: String): ReactiveJwtDecoder {
+    fun jwtDecoder(
+        @org.springframework.beans.factory.annotation.Value("\${spring.security.oauth2.resourceserver.jwt.jwk-set-uri}") jwks: String,
+        apiKeys: ApiKeyService,
+    ): ReactiveJwtDecoder {
         val decoder = NimbusReactiveJwtDecoder.withJwkSetUri(jwks).build()
         // Management emite iss como texto plano (p. ej. "stuvvion-management-tenant"), no como URL: el conversor por defecto lo rechaza (500).
         decoder.setClaimSetConverter(
@@ -64,6 +68,7 @@ class SecurityConfig(private val props: EinvoicingProperties) {
             else OAuth2TokenValidatorResult.failure(OAuth2Error("invalid_token", "audience inválida", null))
         }
         decoder.setJwtValidator(DelegatingOAuth2TokenValidator(JwtValidators.createDefault(), issuer, audience))
-        return decoder
+        // Las claves de API no son JWT: se resuelven en base de datos.
+        return ReactiveJwtDecoder { token -> if (token.startsWith(ApiKeyService.PREFIX)) apiKeys.authenticate(token) else decoder.decode(token) }
     }
 }
