@@ -204,6 +204,15 @@ class EmissionFlowIT {
         member.get().uri("/api/v1/recurring-invoices").exchange().expectStatus().isOk.expectBody()
             .jsonPath("$[0].lastDocumentId").isNotEmpty.jsonPath("$[0].lastError").isEmpty
             .jsonPath("$[0].nextRun").isEqualTo(LocalDate.parse(today).plusMonths(1).toString())
+
+        // Proforma: numerada, en PDF y convertible una sola vez.
+        val quoteId = id(member, "/api/v1/quotes", mapOf("validUntil" to today, "invoice" to recurring["invoice"]))
+        val pdf = member.get().uri("/api/v1/quotes/$quoteId/pdf").exchange().expectStatus().isOk.expectBody().returnResult().responseBody!!
+        assertEquals("%PDF", String(pdf.copyOf(4)))
+        fun convert() = member.post().uri("/api/v1/quotes/$quoteId/invoice").exchange().expectStatus().isOk
+            .expectBody(Map::class.java).returnResult().responseBody!!["documentId"]
+        assertEquals(convert(), convert())
+        member.delete().uri("/api/v1/quotes/$quoteId").exchange().expectStatus().isNotFound
         other.get().uri("/api/v1/issuers/$issuer/certificate").exchange().expectStatus().isNotFound
 
         // Avisos de caducidad persistidos e idempotentes.
