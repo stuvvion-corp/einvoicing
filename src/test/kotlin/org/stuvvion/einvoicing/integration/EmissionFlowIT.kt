@@ -50,7 +50,7 @@ class EmissionFlowIT {
             }
             createContext("/aut") { ex ->
                 val key = Regex("<claveAccesoComprobante>(\\d{49})</claveAccesoComprobante>").find(ex.requestBody.readBytes().toString(Charsets.UTF_8))!!.groupValues[1]
-                reply(ex, """<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"><soap:Body><ns2:autorizacionComprobanteResponse xmlns:ns2="http://ec.gob.sri.ws.autorizacion"><RespuestaAutorizacionComprobante><claveAccesoConsultada>$key</claveAccesoConsultada><numeroComprobantes>1</numeroComprobantes><autorizaciones><autorizacion><estado>AUTORIZADO</estado><numeroAutorizacion>$key</numeroAutorizacion><fechaAutorizacion>2026-12-01T10:15:30-05:00</fechaAutorizacion><ambiente>PRUEBAS</ambiente><comprobante><![CDATA[<factura/>]]></comprobante><mensajes/></autorizacion></autorizaciones></RespuestaAutorizacionComprobante></ns2:autorizacionComprobanteResponse></soap:Body></soap:Envelope>""")
+                reply(ex, """<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"><soap:Body><ns2:autorizacionComprobanteResponse xmlns:ns2="http://ec.gob.sri.ws.autorizacion"><RespuestaAutorizacionComprobante><claveAccesoConsultada>$key</claveAccesoConsultada><numeroComprobantes>1</numeroComprobantes><autorizaciones><autorizacion><estado>AUTORIZADO</estado><numeroAutorizacion>$key</numeroAutorizacion><fechaAutorizacion>2026-12-01T10:15:30-05:00</fechaAutorizacion><ambiente>PRUEBAS</ambiente><comprobante><![CDATA[${received.map { String(it, Charsets.UTF_8) }.firstOrNull { key in it }?.substringAfter("?>") ?: "<factura/>"}]]></comprobante><mensajes/></autorizacion></autorizaciones></RespuestaAutorizacionComprobante></ns2:autorizacionComprobanteResponse></soap:Body></soap:Envelope>""")
             }
             start()
         }
@@ -213,6 +213,24 @@ class EmissionFlowIT {
             .expectBody(Map::class.java).returnResult().responseBody!!["documentId"]
         assertEquals(convert(), convert())
         member.delete().uri("/api/v1/quotes/$quoteId").exchange().expectStatus().isNotFound
+
+        // Compras importadas, resumen de impuestos y ATS válido contra el XSD del SRI.
+        val month = today.substring(0, 7)
+        fun report(path: String) = member.get().uri("/api/v1/$path?issuerId=$issuerId&month=$month").exchange().expectStatus().isOk
+        val own = received.map { String(it, Charsets.UTF_8) }.first()
+        val ruc = Regex("<ruc>(\\d{13})</ruc>").find(own)!!.groupValues[1]
+        // Una factura de proveedor dirigida al emisor.
+        val bought = own.substringAfter("?>").replace("<ruc>$ruc</ruc>", "<ruc>0990000000001</ruc>")
+            .replace(Regex("<identificacionComprador>[^<]*</identificacionComprador>"), "<identificacionComprador>$ruc</identificacionComprador>")
+        fun importPurchase() = member.post().uri("/api/v1/purchases").contentType(MediaType.APPLICATION_JSON)
+            .bodyValue(mapOf("issuerId" to issuerId, "xml" to bought)).exchange().expectStatus().isOk
+            .expectBody(Map::class.java).returnResult().responseBody!!["imported"]
+        assertEquals(true, importPurchase())
+        assertEquals(false, importPurchase())
+        report("purchases").expectBody().jsonPath("$.length()").isEqualTo(1)
+        report("reports/summary").expectBody().jsonPath("$.purchasesVat").isNotEmpty.jsonPath("$.salesVat").isNotEmpty
+        val ats = String(report("reports/ats").expectBody().returnResult().responseBody!!)
+        assert("<detalleCompras>" in ats && "<detalleVentas>" in ats) { ats }
         other.get().uri("/api/v1/issuers/$issuer/certificate").exchange().expectStatus().isNotFound
 
         // Avisos de caducidad persistidos e idempotentes.
