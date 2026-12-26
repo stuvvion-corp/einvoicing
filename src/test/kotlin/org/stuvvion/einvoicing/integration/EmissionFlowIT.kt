@@ -173,6 +173,8 @@ class EmissionFlowIT {
         val first = emit()
         val docId = first["id"] as String
         assertEquals(docId, emit()["id"], "misma Idempotency-Key => mismo comprobante")
+        member.get().uri("/api/v1/documents/stats?from=${LocalDate.now(java.time.ZoneId.of("America/Guayaquil"))}").exchange().expectStatus().isOk
+            .expectBody().jsonPath("$[0].documentType").isEqualTo("01").jsonPath("$[0].count").isEqualTo(1)
 
         // El worker procesa: firma -> recepción -> autorización.
         var state = ""

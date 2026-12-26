@@ -26,6 +26,9 @@ data class DocumentSearchPage(val items: List<DocumentRow>, val total: Long)
 data class DocumentFilter(
     val type: String?, val state: String?, val q: String?, val from: LocalDate?, val to: LocalDate?, val environment: Int?,
 )
+/** Totales por día (hora de Ecuador), tipo, estado y ambiente: el panel los agrupa como necesite. */
+data class DocumentStat(val day: LocalDate, val documentType: String, val state: String, val environment: Int, val count: Long, val total: BigDecimal)
+
 data class IssuerRow(val id: UUID, val jurisdiction: String, val taxId: String, val legalName: String, val tradeName: String?, val environment: Int, val hasCertificate: Boolean)
 data class EstablishmentRow(val id: UUID, val issuerId: UUID, val code: String, val address: String, val active: Boolean)
 data class EmissionPointRow(val id: UUID, val establishmentId: UUID, val establishmentCode: String, val code: String, val active: Boolean)
@@ -77,6 +80,14 @@ class WorkspaceRepository(private val db: DatabaseClient) {
         return DocumentSearchPage(items, total)
     }
 
+    suspend fun stats(org: UUID, f: DocumentFilter): List<DocumentStat> =
+        bind(db.sql("SELECT (d.created_at AT TIME ZONE 'America/Guayaquil')::date AS day, d.document_type, d.state, d.environment, " +
+            "count(*) AS c, coalesce(sum(d.total), 0) AS s $join WHERE ${where(f)} GROUP BY 1, 2, 3, 4 ORDER BY 1"), org, f)
+            .map { r -> DocumentStat(r.get("day", LocalDate::class.java)!!, r.get("document_type", String::class.java)!!,
+                r.get("state", String::class.java)!!, r.get("environment", Integer::class.java)!!.toInt(),
+                r.get("c", java.lang.Long::class.java)!!.toLong(), r.get("s", BigDecimal::class.java)!!) }
+            .all().asFlow().toList()
+
     suspend fun export(org: UUID, f: DocumentFilter, max: Int): List<DocumentRow> =
         bind(db.sql("SELECT $docCols $join WHERE ${where(f)} ORDER BY d.created_at DESC, d.id DESC LIMIT $max"), org, f).map { r -> map(r) }.all().asFlow().toList()
 
@@ -109,6 +120,8 @@ class WorkspaceRepository(private val db: DatabaseClient) {
 @Service
 class WorkspaceQueryService(private val repo: WorkspaceRepository) {
     suspend fun search(org: UUID, f: DocumentFilter, limit: Int, offset: Int) = repo.search(org, clean(f), limit.coerceIn(1, 100), offset.coerceAtLeast(0))
+
+    suspend fun stats(org: UUID, f: DocumentFilter) = repo.stats(org, clean(f))
 
     suspend fun exportCsv(org: UUID, f: DocumentFilter): String {
         val rows = repo.export(org, clean(f), 10_000)
