@@ -34,6 +34,7 @@ class EmitInvoiceService(
     private val clock: Clock,
     private val props: org.stuvvion.einvoicing.config.EinvoicingProperties,
     private val quota: PlanQuota,
+    private val buyers: BuyerDirectory,
 ) : EmitInvoiceUseCase {
 
     private val random = SecureRandom()
@@ -60,7 +61,7 @@ class EmitInvoiceService(
         val totals = InvoiceCalculator.calculate(data)
         InvoiceValidator.validate(data, totals)
 
-        return tx.executeAndAwait {
+        val issued = tx.executeAndAwait {
             val seq = documents.nextSequential(org, point.id, DocumentType.FACTURA, issuer.environment)
             val key = AccessKey.generate(
                 data.issueDate, DocumentType.FACTURA, issuer.ruc, issuer.environment,
@@ -99,6 +100,9 @@ class EmitInvoiceService(
             events.append(org, doc.id, "SIGNED", DocumentState.GENERATED, DocumentState.SIGNED, correlationId = ctx.correlationId)
             signedDoc
         }!!
+        // Fuera de la transacción: si guardar el contacto falla, el comprobante ya emitido no cambia.
+        buyers.remember(org, data.buyer)
+        return issued
     }
 
     private fun numericCode(): String = (random.nextInt(100_000_000)).toString().padStart(8, '0')

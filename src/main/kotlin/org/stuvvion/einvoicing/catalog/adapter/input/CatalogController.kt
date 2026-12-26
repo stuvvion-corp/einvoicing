@@ -2,12 +2,17 @@ package org.stuvvion.einvoicing.catalog.adapter.input
 
 import jakarta.validation.Valid
 import jakarta.validation.constraints.*
+import org.springframework.core.io.buffer.DataBuffer
 import org.springframework.http.HttpStatus
+import org.springframework.http.MediaType
+import reactor.core.publisher.Flux
 import org.springframework.security.core.annotation.AuthenticationPrincipal
 import org.springframework.security.oauth2.jwt.Jwt
 import org.springframework.web.bind.annotation.*
 import org.stuvvion.einvoicing.catalog.application.*
 import org.stuvvion.einvoicing.shared.Authz
+import org.stuvvion.einvoicing.shared.Spreadsheet
+import org.stuvvion.einvoicing.shared.uploadedBytes
 import java.math.BigDecimal
 import java.util.UUID
 
@@ -29,6 +34,18 @@ class CatalogController(private val svc: CatalogService) {
     suspend fun search(@AuthenticationPrincipal jwt: Jwt, @RequestParam(required = false) q: String?,
                        @RequestParam(defaultValue = "25") limit: Int, @RequestParam(defaultValue = "0") offset: Int) =
         svc.search(Authz.actor(jwt).organizationId, q, limit, offset)
+
+    /** Archivo .xlsx o .csv tal cual, como cuerpo de la petición. */
+    @PostMapping("/import/file", consumes = [MediaType.APPLICATION_OCTET_STREAM_VALUE])
+    suspend fun importFile(@AuthenticationPrincipal jwt: Jwt, @RequestParam(required = false) companyName: String?,
+                           @RequestBody body: Flux<DataBuffer>) =
+        svc.importRows(Authz.actor(jwt).organizationId, Spreadsheet.read(uploadedBytes(body)), companyName)
+
+    @GetMapping("/import/template.xlsx", produces = [Spreadsheet.XLSX_TYPE])
+    suspend fun excelTemplate(): ByteArray = Spreadsheet.write(listOf(
+        listOf("codigo (opcional)", "nombre", "tipo (PRODUCTO o SERVICIO)", "precio sin IVA", "iva (15, 5, 0, exento, no objeto)"),
+        listOf("", "Ejemplo: Consultoría por hora", "SERVICIO", "25.00", "15"),
+    ))
 
     @GetMapping("/{id}")
     suspend fun get(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: UUID) = svc.get(Authz.actor(jwt).organizationId, id)
