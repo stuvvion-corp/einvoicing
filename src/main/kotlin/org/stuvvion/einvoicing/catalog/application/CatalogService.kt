@@ -3,6 +3,7 @@ package org.stuvvion.einvoicing.catalog.application
 import org.springframework.stereotype.Service
 import org.stuvvion.einvoicing.shared.ConflictException
 import org.stuvvion.einvoicing.shared.NotFoundException
+import org.stuvvion.einvoicing.shared.Spreadsheet
 import org.stuvvion.einvoicing.shared.ValidationException
 import java.math.BigDecimal
 import java.util.UUID
@@ -22,12 +23,16 @@ fun catalogPrefix(companyName: String?): String {
 }
 
 data class CatalogPage(val items: List<CatalogItem>, val total: Long)
+data class CatalogImportResult(val created: Int, val updated: Int, val errors: List<String>)
 
 interface CatalogRepository {
     suspend fun search(org: UUID, q: String?, limit: Int, offset: Int): CatalogPage
     suspend fun find(org: UUID, id: UUID): CatalogItem?
     /** Mayor número usado en códigos `PREFIJO-n`, incluidos los ítems eliminados; 0 si no hay ninguno. */
     suspend fun lastCodeNumber(org: UUID, prefix: String): Int
+    /** Ítem con ese código (aunque esté eliminado) o, sin código, activo con ese nombre. */
+    suspend fun findIdByCode(org: UUID, code: String): UUID?
+    suspend fun findIdByName(org: UUID, name: String): UUID?
     suspend fun existsCode(org: UUID, code: String, exceptId: UUID?): Boolean
     suspend fun insert(org: UUID, i: CatalogInput): UUID
     suspend fun update(org: UUID, id: UUID, i: CatalogInput): Boolean
@@ -62,6 +67,54 @@ class CatalogService(private val repo: CatalogRepository) {
     }
 
     suspend fun delete(org: UUID, id: UUID) { if (!repo.deactivate(org, id)) throw NotFoundException("producto no encontrado") }
+
+    /**
+     * Carga masiva: cabecera `codigo,nombre,tipo,precio,iva`. Actualiza por código (o por nombre si no hay código) y crea el resto.
+     */
+    suspend fun importRows(org: UUID, rows: List<List<String>>, companyName: String?): CatalogImportResult {
+        var created = 0; var updated = 0; val errors = mutableListOf<String>()
+        rows.drop(1).take(Spreadsheet.MAX_ROWS).forEachIndexed { i, f ->
+            val cell = { n: Int -> f.getOrNull(n)?.trim().orEmpty() }
+            try {
+                val input = CatalogInput(
+                    code = cell(0), name = cell(1), kind = if (cell(2).uppercase().startsWith("S")) "SERVICE" else "PRODUCT",
+                    unitPrice = price(cell(3)), vatRate = vatRate(cell(4)),
+                )
+                val existing = if (input.code.isNotEmpty()) repo.findIdByCode(org, input.code) else repo.findIdByName(org, input.name)
+                if (existing == null) { create(org, input, companyName); created++ }
+                else {
+                    update(org, existing, input.copy(code = input.code.ifEmpty { get(org, existing).code })); updated++
+                }
+            } catch (e: ValidationException) {
+                errors += "línea ${i + 2}: ${e.violations.joinToString("; ")}"
+            } catch (e: ConflictException) {
+                errors += "línea ${i + 2}: ${e.message}"
+            }
+        }
+        if (rows.size - 1 > Spreadsheet.MAX_ROWS) errors += "se procesaron solo las primeras ${Spreadsheet.MAX_ROWS} filas"
+        return CatalogImportResult(created, updated, errors)
+    }
+
+    private fun price(raw: String): BigDecimal {
+        if (raw.isEmpty()) return BigDecimal.ZERO
+        val text = raw.removePrefix("$").trim().let { if (',' in it && '.' !in it) it.replace(',', '.') else it.replace(",", "") }
+        val value = text.toBigDecimalOrNull() ?: throw ValidationException(listOf("precio inválido: $raw"))
+        if (value.abs() >= BigDecimal(100_000_000)) throw ValidationException(listOf("precio demasiado grande: $raw"))
+        return value.setScale(6, java.math.RoundingMode.HALF_UP).stripTrailingZeros()
+    }
+
+    /** Acepta `15`, `15%`, `0.15` (celda de porcentaje de Excel), `exento` y `no objeto`; vacío es 15 %. */
+    private fun vatRate(raw: String): String {
+        val text = raw.lowercase().removeSuffix("%").trim().replace(',', '.')
+        if (text.isEmpty()) return "FIFTEEN"
+        if (text.startsWith("exent")) return "EXEMPT"
+        if (text.startsWith("no")) return "NOT_SUBJECT"
+        val n = text.toBigDecimalOrNull()?.let { if (it.signum() > 0 && it < BigDecimal.ONE) it.movePointRight(2) else it }
+        return when (n?.stripTrailingZeros()?.toPlainString()) {
+            "0" -> "ZERO"; "5" -> "FIVE"; "12" -> "TWELVE"; "13" -> "THIRTEEN"; "14" -> "FOURTEEN"; "15" -> "FIFTEEN"
+            else -> throw ValidationException(listOf("IVA inválido: $raw"))
+        }
+    }
 
     private fun check(i: CatalogInput): CatalogInput {
         val v = mutableListOf<String>()

@@ -195,6 +195,15 @@ class EmissionFlowIT {
         product("A"); product("B")
         owner.get().uri("/api/v1/catalog").exchange().expectStatus().isOk.expectBody()
             .jsonPath("$.items[0].code").isEqualTo("STV-0001").jsonPath("$.items[1].code").isEqualTo("STV-0002")
+        // Carga masiva desde Excel: crea con código automático y, al repetirla, actualiza por nombre sin duplicar.
+        fun importItems(price: String) = owner.post().uri("/api/v1/catalog/import/file?companyName=stuvvion").contentType(MediaType.APPLICATION_OCTET_STREAM)
+            .bodyValue(org.stuvvion.einvoicing.shared.Spreadsheet.write(listOf(
+                listOf("codigo", "nombre", "tipo", "precio", "iva"), listOf("", "Cargado", "SERVICIO", price, "0.15"), listOf("", "Malo", "", "x", ""),
+            ))).exchange().expectStatus().isOk.expectBody()
+        importItems("10,50").jsonPath("$.created").isEqualTo(1).jsonPath("$.errors.length()").isEqualTo(1)
+        importItems("12").jsonPath("$.created").isEqualTo(0).jsonPath("$.updated").isEqualTo(1)
+        owner.get().uri("/api/v1/catalog?q=Cargado").exchange().expectStatus().isOk.expectBody()
+            .jsonPath("$.total").isEqualTo(1).jsonPath("$.items[0].code").isEqualTo("STV-0003").jsonPath("$.items[0].vatRate").isEqualTo("FIFTEEN")
         val sequences = "/api/v1/issuers/$issuer/emission-points/$point/sequences"
         for (last in listOf(150, 3)) owner.put().uri(sequences).contentType(MediaType.APPLICATION_JSON)
             .bodyValue(mapOf("last" to mapOf("01" to last))).exchange().expectStatus().isNoContent
@@ -233,6 +242,10 @@ class EmissionFlowIT {
         fun emit() = member.post().uri("/api/v1/invoices").header("Idempotency-Key", "fac-0001").contentType(MediaType.APPLICATION_JSON)
             .bodyValue(invoice).exchange().expectStatus().is2xxSuccessful.expectBody(Map::class.java).returnResult().responseBody!!
         val first = emit()
+        // El comprador queda guardado en Contactos sin registrarlo a mano.
+        member.get().uri("/api/v1/contacts?q=1710034065").exchange().expectStatus().isOk.expectBody()
+            .jsonPath("$.total").isEqualTo(1).jsonPath("$.items[0].legalName").isEqualTo("JUAN PEREZ")
+            .jsonPath("$.items[0].email").isEqualTo("cliente@example.com")
         val docId = first["id"] as String
         assertEquals(docId, emit()["id"], "misma Idempotency-Key => mismo comprobante")
         member.get().uri("/api/v1/documents/stats?from=${LocalDate.now(java.time.ZoneId.of("America/Guayaquil"))}").exchange().expectStatus().isOk

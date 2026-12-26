@@ -38,6 +38,14 @@ class R2dbcCatalogRepository(private val db: DatabaseClient) : CatalogRepository
             "WHERE organization_id=:o AND code ~ :r").bind("o", org).bind("r", "^$prefix-[0-9]{1,9}$")
             .map { r -> r.get("n", Number::class.java)!!.toInt() }.one().awaitSingle()
 
+    override suspend fun findIdByCode(org: UUID, code: String): UUID? =
+        db.sql("SELECT id FROM einvoicing.catalog_item WHERE organization_id=:o AND code=:c").bind("o", org).bind("c", code)
+            .map { r -> r.get("id", UUID::class.java)!! }.first().awaitSingleOrNull()
+
+    override suspend fun findIdByName(org: UUID, name: String): UUID? =
+        db.sql("SELECT id FROM einvoicing.catalog_item WHERE organization_id=:o AND active AND lower(name)=:n ORDER BY code LIMIT 1")
+            .bind("o", org).bind("n", name.lowercase()).map { r -> r.get("id", UUID::class.java)!! }.first().awaitSingleOrNull()
+
     override suspend fun existsCode(org: UUID, code: String, exceptId: UUID?): Boolean {
         var s = db.sql("SELECT 1 AS x FROM einvoicing.catalog_item WHERE organization_id=:o AND code=:c" + if (exceptId != null) " AND id<>:e" else "")
             .bind("o", org).bind("c", code)

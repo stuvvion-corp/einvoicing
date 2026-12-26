@@ -4,6 +4,7 @@ import org.stuvvion.einvoicing.shared.NotFoundException
 import org.stuvvion.einvoicing.shared.ConflictException
 import org.springframework.stereotype.Service
 import org.stuvvion.einvoicing.contact.domain.EcuadorId
+import org.stuvvion.einvoicing.shared.Spreadsheet
 import org.stuvvion.einvoicing.shared.ValidationException
 import java.time.Instant
 import java.util.UUID
@@ -50,18 +51,22 @@ class ContactService(private val repo: ContactRepository) {
         if (!repo.deactivate(org, id)) throw NotFoundException("contacto no encontrado")
     }
 
-    /** Importación CSV: cabecera `tipo_id,identificacion,razon_social,nombre_comercial,email,telefono,direccion`. Crea o actualiza por identificación. */
-    suspend fun importCsv(org: UUID, csv: String): ImportResult {
+    /**
+     * Importación desde Excel o CSV: cabecera `tipo_id,identificacion,razon_social,nombre_comercial,email,telefono,direccion`.
+     * Crea o actualiza por identificación. Sin tipo, se deduce del número.
+     */
+    suspend fun importRows(org: UUID, rows: List<List<String>>): ImportResult {
         var created = 0; var updated = 0; val errors = mutableListOf<String>()
-        val lines = csv.removePrefix("﻿").lines().filter { it.isNotBlank() }
-        lines.drop(1).take(2000).forEachIndexed { i, line ->
-            val f = CsvLine.parse(line)
+        rows.drop(1).take(Spreadsheet.MAX_ROWS).forEachIndexed { i, f ->
+            val cell = { n: Int -> f.getOrNull(n)?.trim().orEmpty() }
             try {
+                // Excel quita el cero inicial de cédulas y RUC escritos como número.
+                val raw = cell(1)
+                val id = if ((raw.length == 9 || raw.length == 12) && raw.all { it.isDigit() }) "0$raw" else raw
                 val input = ContactInput(
-                    idType = f.getOrNull(0)?.trim().orEmpty().ifEmpty { EcuadorId.detectType(f.getOrNull(1)?.trim().orEmpty()) ?: "" },
-                    identification = f.getOrNull(1)?.trim().orEmpty(), legalName = f.getOrNull(2)?.trim().orEmpty(),
-                    tradeName = f.getOrNull(3)?.trim()?.ifEmpty { null }, email = f.getOrNull(4)?.trim()?.ifEmpty { null },
-                    phone = f.getOrNull(5)?.trim()?.ifEmpty { null }, address = f.getOrNull(6)?.trim()?.ifEmpty { null },
+                    idType = cell(0).let { if (it.length == 1) "0$it" else it }.ifEmpty { EcuadorId.detectType(id) ?: "" },
+                    identification = id, legalName = cell(2), tradeName = cell(3).ifEmpty { null }, email = cell(4).ifEmpty { null },
+                    phone = cell(5).ifEmpty { null }, address = cell(6).ifEmpty { null },
                 )
                 val n = normalize(input)
                 val existing = repo.findByIdentification(org, n.idType, n.identification)
@@ -70,8 +75,25 @@ class ContactService(private val repo: ContactRepository) {
                 errors += "línea ${i + 2}: ${e.violations.joinToString("; ")}"
             }
         }
-        if (lines.size - 1 > 2000) errors += "se procesaron solo las primeras 2000 filas"
+        if (rows.size - 1 > Spreadsheet.MAX_ROWS) errors += "se procesaron solo las primeras ${Spreadsheet.MAX_ROWS} filas"
         return ImportResult(created, updated, errors)
+    }
+
+    /**
+     * Guarda al comprador de un comprobante: lo crea si no existe y completa correo o dirección que faltaban.
+     * No modifica datos ya guardados ni revive un contacto eliminado. El consumidor final no se guarda.
+     */
+    suspend fun remember(org: UUID, idType: String, identification: String, legalName: String, email: String?, address: String?) {
+        if (idType == EcuadorId.FINAL_CONSUMER) return
+        val existing = repo.findByIdentification(org, idType, identification.trim())
+        if (existing == null) {
+            repo.insert(org, normalize(ContactInput(idType = idType, identification = identification, legalName = legalName, email = email, address = address)))
+        } else if (existing.active && ((existing.email == null && !email.isNullOrBlank()) || (existing.address == null && !address.isNullOrBlank()))) {
+            repo.update(org, existing.id, normalize(ContactInput(
+                existing.kind, existing.idType, existing.identification, existing.legalName, existing.tradeName,
+                existing.email ?: email, existing.phone, existing.address ?: address,
+            )))
+        }
     }
 
     private fun normalize(c: ContactInput): ContactInput {
@@ -88,25 +110,5 @@ class ContactService(private val repo: ContactRepository) {
         if (n.email != null && !Regex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$").matches(n.email)) v += "email inválido"
         if (v.isNotEmpty()) throw ValidationException(v)
         return n
-    }
-}
-
-/** Parser CSV mínimo con comillas dobles y separador coma o punto y coma. */
-internal object CsvLine {
-    fun parse(line: String): List<String> {
-        val sep = if (line.count { it == ';' } > line.count { it == ',' }) ';' else ','
-        val out = mutableListOf<String>(); val sb = StringBuilder(); var q = false; var i = 0
-        while (i < line.length) {
-            val ch = line[i]
-            when {
-                q && ch == '"' && line.getOrNull(i + 1) == '"' -> { sb.append('"'); i++ }
-                ch == '"' -> q = !q
-                ch == sep && !q -> { out += sb.toString(); sb.clear() }
-                else -> sb.append(ch)
-            }
-            i++
-        }
-        out += sb.toString()
-        return out
     }
 }

@@ -3,12 +3,17 @@ package org.stuvvion.einvoicing.contact.adapter.input
 import jakarta.validation.Valid
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.Size
+import org.springframework.core.io.buffer.DataBuffer
 import org.springframework.http.HttpStatus
+import org.springframework.http.MediaType
+import reactor.core.publisher.Flux
 import org.springframework.security.core.annotation.AuthenticationPrincipal
 import org.springframework.security.oauth2.jwt.Jwt
 import org.springframework.web.bind.annotation.*
 import org.stuvvion.einvoicing.contact.application.*
 import org.stuvvion.einvoicing.shared.Authz
+import org.stuvvion.einvoicing.shared.Spreadsheet
+import org.stuvvion.einvoicing.shared.uploadedBytes
 import java.util.UUID
 
 data class ContactRequest(
@@ -51,7 +56,18 @@ class ContactController(private val svc: ContactService) {
 
     @PostMapping("/import")
     suspend fun import(@AuthenticationPrincipal jwt: Jwt, @Valid @RequestBody r: CsvImportRequest) =
-        svc.importCsv(Authz.actor(jwt).organizationId, r.csv)
+        svc.importRows(Authz.actor(jwt).organizationId, Spreadsheet.read(r.csv.toByteArray(Charsets.UTF_8)))
+
+    /** Archivo .xlsx o .csv tal cual, como cuerpo de la petición. */
+    @PostMapping("/import/file", consumes = [MediaType.APPLICATION_OCTET_STREAM_VALUE])
+    suspend fun importFile(@AuthenticationPrincipal jwt: Jwt, @RequestBody body: Flux<DataBuffer>) =
+        svc.importRows(Authz.actor(jwt).organizationId, Spreadsheet.read(uploadedBytes(body)))
+
+    @GetMapping("/import/template.xlsx", produces = [Spreadsheet.XLSX_TYPE])
+    suspend fun excelTemplate(): ByteArray = Spreadsheet.write(listOf(
+        listOf("tipo_id", "identificacion", "razon_social", "nombre_comercial", "email", "telefono", "direccion"),
+        listOf("04", "1790000000001", "EMPRESA EJEMPLO S.A.", "Ejemplo", "ventas@ejemplo.com", "0991234567", "Av. Principal 123"),
+    ))
 
     @GetMapping("/import/template", produces = ["text/csv"])
     suspend fun template() = "tipo_id,identificacion,razon_social,nombre_comercial,email,telefono,direccion\n04,1790000000001,EMPRESA EJEMPLO S.A.,Ejemplo,ventas@ejemplo.com,0991234567,Av. Principal 123\n"

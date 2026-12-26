@@ -2,7 +2,7 @@ package org.stuvvion.einvoicing.contact
 
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
-import org.stuvvion.einvoicing.contact.application.CsvLine
+import org.stuvvion.einvoicing.shared.CsvLine
 import org.stuvvion.einvoicing.contact.domain.EcuadorId
 
 class EcuadorIdTest {
