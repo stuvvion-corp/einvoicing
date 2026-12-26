@@ -12,11 +12,13 @@ import java.math.BigDecimal
 import java.util.UUID
 
 data class CatalogRequest(
-    @field:NotBlank @field:Size(max = 25) val code: String,
+    /** Vacío al crear: se genera con el nombre de la empresa. */
+    @field:Size(max = 25) val code: String = "",
     @field:NotBlank @field:Size(max = 300) val name: String,
     @field:Pattern(regexp = "^(PRODUCT|SERVICE)$") val kind: String = "PRODUCT",
     @field:DecimalMin("0") @field:Digits(integer = 8, fraction = 6) val unitPrice: BigDecimal = BigDecimal.ZERO,
     @field:NotBlank val vatRate: String = "FIFTEEN",
+    @field:Size(max = 300) val companyName: String? = null,
 ) { fun toInput() = CatalogInput(code, name, kind, unitPrice, vatRate) }
 data class CatalogIdResponse(val id: UUID)
 
@@ -33,7 +35,7 @@ class CatalogController(private val svc: CatalogService) {
 
     @PostMapping @ResponseStatus(HttpStatus.CREATED)
     suspend fun create(@AuthenticationPrincipal jwt: Jwt, @Valid @RequestBody r: CatalogRequest) =
-        CatalogIdResponse(svc.create(Authz.actor(jwt).organizationId, r.toInput()))
+        CatalogIdResponse(svc.create(Authz.actor(jwt).organizationId, r.toInput(), r.companyName))
 
     @PutMapping("/{id}")
     suspend fun update(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: UUID, @Valid @RequestBody r: CatalogRequest) =

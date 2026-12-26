@@ -38,7 +38,9 @@ data class CreateIssuerRequest(
 )
 data class IssuerEnvironmentRequest(@field:Min(1) @field:Max(2) val environment: Int)
 data class CreateEstablishmentRequest(@field:Pattern(regexp = "^[0-9]{3}$") val code: String, @field:NotBlank @field:Size(max = 300) val address: String)
-data class CreateEmissionPointRequest(@field:Pattern(regexp = "^[0-9]{3}$") val code: String)
+/** Sin `code` se asigna el siguiente del establecimiento. */
+data class CreateEmissionPointRequest(@field:Pattern(regexp = "^[0-9]{3}$") val code: String? = null)
+data class SequencesRequest(val last: Map<String, Long>)
 data class IdResponse(val id: UUID)
 data class CertificateStatusResponse(
     val subject: String, val serialHex: String, val notBefore: Instant, val notAfter: Instant,
@@ -84,6 +86,18 @@ class IssuerController(private val svc: IssuerAdminService, private val audit: A
     suspend fun point(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: UUID, @PathVariable eid: UUID, @Valid @RequestBody b: CreateEmissionPointRequest): IdResponse {
         val a = admin(jwt, "emission_point.create")
         return IdResponse(audited(a, "emission_point.create", "establishment", eid.toString()) { svc.createEmissionPoint(a.toContext(), id, eid, b.code) })
+    }
+
+    @GetMapping("/{id}/emission-points/{pid}/sequences")
+    suspend fun sequences(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: UUID, @PathVariable pid: UUID) =
+        SequencesRequest(svc.sequences(Authz.actor(jwt).toContext(), id, pid))
+
+    /** Último número ya emitido con otro sistema, por tipo de comprobante (producción). Solo sube. */
+    @PutMapping("/{id}/emission-points/{pid}/sequences")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    suspend fun raiseSequences(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: UUID, @PathVariable pid: UUID, @RequestBody b: SequencesRequest) {
+        val a = admin(jwt, "emission_point.sequences")
+        audited(a, "emission_point.sequences", "emission_point", pid.toString()) { svc.raiseSequences(a.toContext(), id, pid, b.last) }
     }
 
     /**

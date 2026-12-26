@@ -9,11 +9,25 @@ import java.util.UUID
 
 data class CatalogItem(val id: UUID, val code: String, val name: String, val kind: String, val unitPrice: BigDecimal, val vatRate: String, val active: Boolean)
 data class CatalogInput(val code: String, val name: String, val kind: String = "PRODUCT", val unitPrice: BigDecimal = BigDecimal.ZERO, val vatRate: String = "FIFTEEN")
+/**
+ * Prefijo de los códigos automáticos: la primera letra y las siguientes consonantes del nombre de la empresa
+ * («stuvvion» → STV, «ZXHUB S.A.S.» → ZXH). Sin nombre útil: ITM.
+ */
+fun catalogPrefix(companyName: String?): String {
+    val letters = java.text.Normalizer.normalize(companyName.orEmpty(), java.text.Normalizer.Form.NFD)
+        .uppercase().filter { it in 'A'..'Z' || it in '0'..'9' }
+    if (letters.length < 3) return "ITM"
+    val consonants = letters.first() + letters.drop(1).filterNot { it in "AEIOU" }
+    return (if (consonants.length >= 3) consonants else letters).take(3)
+}
+
 data class CatalogPage(val items: List<CatalogItem>, val total: Long)
 
 interface CatalogRepository {
     suspend fun search(org: UUID, q: String?, limit: Int, offset: Int): CatalogPage
     suspend fun find(org: UUID, id: UUID): CatalogItem?
+    /** Mayor número usado en códigos `PREFIJO-n`, incluidos los ítems eliminados; 0 si no hay ninguno. */
+    suspend fun lastCodeNumber(org: UUID, prefix: String): Int
     suspend fun existsCode(org: UUID, code: String, exceptId: UUID?): Boolean
     suspend fun insert(org: UUID, i: CatalogInput): UUID
     suspend fun update(org: UUID, id: UUID, i: CatalogInput): Boolean
@@ -30,8 +44,13 @@ class CatalogService(private val repo: CatalogRepository) {
 
     suspend fun get(org: UUID, id: UUID) = repo.find(org, id) ?: throw NotFoundException("producto no encontrado")
 
-    suspend fun create(org: UUID, i: CatalogInput): UUID {
-        val n = check(i)
+    /** Sin código, se asigna el siguiente `PREFIJO-0001` de la empresa. */
+    suspend fun create(org: UUID, i: CatalogInput, companyName: String? = null): UUID {
+        val code = i.code.trim().ifEmpty {
+            val prefix = catalogPrefix(companyName)
+            "$prefix-" + (repo.lastCodeNumber(org, prefix) + 1).toString().padStart(4, '0')
+        }
+        val n = check(i.copy(code = code))
         if (repo.existsCode(org, n.code, null)) throw ConflictException("ya existe un producto con ese código")
         return repo.insert(org, n)
     }

@@ -3,6 +3,7 @@ package org.stuvvion.einvoicing.issuer.application
 import org.springframework.stereotype.Service
 import org.stuvvion.einvoicing.cl.domain.Rut
 import org.stuvvion.einvoicing.document.application.port.output.EntitlementsPort
+import org.stuvvion.einvoicing.document.domain.model.DocumentType
 import org.stuvvion.einvoicing.shared.*
 import org.stuvvion.einvoicing.shared.crypto.CertificateMetadata
 import java.time.Clock
@@ -59,11 +60,28 @@ class IssuerAdminService(
         return repo.createEstablishment(ctx.organizationId, issuerId, code, address)
     }
 
-    suspend fun createEmissionPoint(ctx: RequestContext, issuerId: UUID, establishmentId: UUID, code: String): UUID {
+    /** Sin código, toma el siguiente del establecimiento (001, 002…). */
+    suspend fun createEmissionPoint(ctx: RequestContext, issuerId: UUID, establishmentId: UUID, code: String?): UUID {
         requireOwn(ctx, issuerId)
-        if (!code.matches(Regex("^[0-9]{3}$"))) throw ValidationException(listOf("code debe tener 3 dígitos"))
+        if (code != null && !code.matches(Regex("^[0-9]{3}$"))) throw ValidationException(listOf("code debe tener 3 dígitos"))
         quota.requireEmissionPointSlot(ctx.organizationId)
         return repo.createEmissionPoint(ctx.organizationId, issuerId, establishmentId, code)
+    }
+
+    suspend fun sequences(ctx: RequestContext, issuerId: UUID, pointId: UUID): Map<String, Long> {
+        requireOwn(ctx, issuerId)
+        return repo.sequences(ctx.organizationId, issuerId, pointId)
+    }
+
+    /** Para quien ya facturaba con otro sistema (p. ej. el Facturador SRI): indica el último número que emitió. */
+    suspend fun raiseSequences(ctx: RequestContext, issuerId: UUID, pointId: UUID, last: Map<String, Long>) {
+        entitlements.requireInvoicing(ctx.organizationId)
+        requireOwn(ctx, issuerId)
+        val valid = DocumentType.entries.map { it.code }.toSet()
+        if (last.keys.any { it !in valid } || last.values.any { it !in 0..999_999_999 }) {
+            throw ValidationException(listOf("secuencial inválido (0 a 999999999 por tipo de comprobante)"))
+        }
+        repo.raiseSequences(ctx.organizationId, issuerId, pointId, last)
     }
 
     /** Alta única del certificado: la contraseña se verifica aquí y nunca más se solicita al emitir. */

@@ -15,7 +15,11 @@ interface IssuerAdminRepository {
     suspend fun updateEnvironment(org: UUID, issuerId: UUID, environment: Int)
     suspend fun jurisdictionOf(org: UUID, issuerId: UUID): String?
     suspend fun createEstablishment(org: UUID, issuerId: UUID, code: String, address: String): UUID
-    suspend fun createEmissionPoint(org: UUID, issuerId: UUID, establishmentId: UUID, code: String): UUID
+    suspend fun createEmissionPoint(org: UUID, issuerId: UUID, establishmentId: UUID, code: String?): UUID
+    /** Último secuencial de producción emitido por el punto, por código de tipo de comprobante. */
+    suspend fun sequences(org: UUID, issuerId: UUID, pointId: UUID): Map<String, Long>
+    /** Solo sube la numeración de producción: nunca la baja, para no repetir secuenciales. */
+    suspend fun raiseSequences(org: UUID, issuerId: UUID, pointId: UUID, last: Map<String, Long>)
     suspend fun certificateMetadata(org: UUID, issuerId: UUID): CertificateMetadata?
 }
 
