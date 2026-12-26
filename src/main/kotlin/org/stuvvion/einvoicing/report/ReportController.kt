@@ -48,6 +48,21 @@ class ReportController(private val service: ReportService) {
         return ImportResponse(voucher != null, voucher?.number, voucher?.issuerName)
     }
 
+    @GetMapping("/purchases/{id}/xml")
+    suspend fun xml(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: UUID): ResponseEntity<ByteArray> =
+        service.xml(Authz.actor(jwt).organizationId, id).let { (key, xml) -> file("$key.xml", MediaType.APPLICATION_XML, xml) }
+
+    @GetMapping("/purchases/{id}/ride.pdf")
+    suspend fun pdf(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: UUID): ResponseEntity<ByteArray> =
+        service.pdf(Authz.actor(jwt).organizationId, id).let { (key, pdf) -> file("$key.pdf", MediaType.APPLICATION_PDF, pdf) }
+
+    @GetMapping("/purchases/{id}/json")
+    suspend fun json(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: UUID): ResponseEntity<Map<String, Any>> =
+        service.json(Authz.actor(jwt).organizationId, id).let { (key, json) -> file("$key.json", MediaType.APPLICATION_JSON, json) }
+
+    private fun <T : Any> file(name: String, type: MediaType, body: T): ResponseEntity<T> =
+        ResponseEntity.ok().contentType(type).header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"$name\"").body(body)
+
     @PutMapping("/purchases/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     suspend fun supportCode(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: UUID, @Valid @RequestBody body: SupportCodeRequest) =

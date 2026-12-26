@@ -1,5 +1,6 @@
 package org.stuvvion.einvoicing.report
 
+import org.stuvvion.einvoicing.document.application.port.output.RideRenderer
 import java.math.BigDecimal
 import java.time.YearMonth
 import java.util.UUID
@@ -36,6 +37,7 @@ class ReportService(
     private val issuers: IssuerRepository,
     private val workspace: WorkspaceRepository,
     private val sri: SriGateway,
+    private val ride: RideRenderer,
 ) {
     private class Month(
         val sales: List<ParsedVoucher>, val purchases: List<Purchase>,
@@ -94,6 +96,13 @@ class ReportService(
         if (errors.isNotEmpty()) throw ValidationException(errors.map { "el ATS no cumple el formato del SRI: $it" })
         return Ats("AT-%02d%04d.xml".format(period.monthValue, period.year), xml)
     }
+
+    /** XML guardado de un recibido; el primer valor es su clave de acceso, que da nombre a las descargas. */
+    suspend fun xml(org: UUID, id: UUID): Pair<String, ByteArray> = repo.find(org, id) ?: throw NotFoundException("comprobante no encontrado")
+
+    suspend fun pdf(org: UUID, id: UUID): Pair<String, ByteArray> = xml(org, id).let { (key, xml) -> key to ride.renderReceivedPdf(xml) }
+
+    suspend fun json(org: UUID, id: UUID): Pair<String, Map<String, Any>> = xml(org, id).let { (key, xml) -> key to VoucherJson.of(xml) }
 
     /** Guarda un comprobante recibido. Devuelve null si ya estaba. */
     suspend fun import(org: UUID, issuerId: UUID, xml: ByteArray): ParsedVoucher? {

@@ -1,5 +1,6 @@
 package org.stuvvion.einvoicing.report
 
+import kotlinx.coroutines.reactor.awaitSingleOrNull
 import io.r2dbc.spi.Readable
 import java.math.BigDecimal
 import java.time.LocalDate
@@ -42,6 +43,12 @@ class ReportRepository(private val db: DatabaseClient) {
                 "ORDER BY issue_date, number LIMIT 5000",
         ).bind("o", org).bind("i", issuerId).bind("f", period.atDay(1)).bind("t", period.atEndOfMonth())
             .map { r -> r.get("support_code", String::class.java)!! to r.get("xml", ByteArray::class.java)!! }.all().asFlow().toList()
+
+    /** Número y XML de un comprobante recibido de la organización. */
+    suspend fun find(org: UUID, id: UUID): Pair<String, ByteArray>? =
+        db.sql("SELECT access_key, xml FROM einvoicing.received_document WHERE organization_id=:o AND id=:i")
+            .bind("o", org).bind("i", id)
+            .map { r -> r.get("access_key", String::class.java)!! to r.get("xml", ByteArray::class.java)!! }.one().awaitSingleOrNull()
 
     suspend fun setSupportCode(org: UUID, id: UUID, code: String): Boolean =
         db.sql("UPDATE einvoicing.received_document SET support_code=:c WHERE organization_id=:o AND id=:i")

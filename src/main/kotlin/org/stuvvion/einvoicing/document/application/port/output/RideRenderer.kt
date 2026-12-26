@@ -9,4 +9,7 @@ interface RideRenderer {
 
     /** Igual que [renderHtml] pero en PDF (con código de barras de la clave de acceso). */
     fun renderPdf(xml: ByteArray, branding: IssuerBranding? = null): ByteArray
+
+    /** RIDE en PDF de un comprobante que emitió un tercero: no lleva los datos de este proveedor de facturación. */
+    fun renderReceivedPdf(xml: ByteArray): ByteArray
 }

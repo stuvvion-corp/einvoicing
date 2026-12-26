@@ -64,6 +64,7 @@ class DocumentMailServiceTest {
         val ride = object : RideRenderer {
             override fun renderHtml(xml: ByteArray, branding: IssuerBranding?) = "<html/>".toByteArray()
             override fun renderPdf(xml: ByteArray, branding: IssuerBranding?) = "%PDF-".toByteArray()
+            override fun renderReceivedPdf(xml: ByteArray) = "%PDF-".toByteArray()
         }
         return DocumentMailService(docs, arts, ride, s, BuyerEmailExtractorAdapter(), brandings, issuers, java.time.Clock.systemUTC())
     }
