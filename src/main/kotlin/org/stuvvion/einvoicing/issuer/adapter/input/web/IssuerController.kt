@@ -36,6 +36,7 @@ data class CreateIssuerRequest(
     val clActeco: Int? = null,
     @field:Size(max = 20) val clComuna: String? = null,
 )
+data class IssuerEnvironmentRequest(@field:Min(1) @field:Max(2) val environment: Int)
 data class CreateEstablishmentRequest(@field:Pattern(regexp = "^[0-9]{3}$") val code: String, @field:NotBlank @field:Size(max = 300) val address: String)
 data class CreateEmissionPointRequest(@field:Pattern(regexp = "^[0-9]{3}$") val code: String)
 data class IdResponse(val id: UUID)
@@ -61,6 +62,14 @@ class IssuerController(private val svc: IssuerAdminService, private val audit: A
                 b.specialTaxpayer, b.withholdingAgent, b.rimpeLegend, b.environment, b.clGiro, b.clActeco, b.clComuna))
         }
         return IdResponse(id)
+    }
+
+    /** Pasa el emisor de pruebas (1) a producción (2) o de vuelta. Solo OWNER. Los comprobantes ya emitidos conservan su ambiente. */
+    @PutMapping("/{id}/environment")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    suspend fun environment(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: UUID, @Valid @RequestBody b: IssuerEnvironmentRequest) {
+        val a = admin(jwt, "issuer.environment")
+        audited(a, "issuer.environment", "issuer", id.toString()) { svc.changeEnvironment(a.toContext(), id, b.environment) }
     }
 
     @PostMapping("/{id}/establishments")

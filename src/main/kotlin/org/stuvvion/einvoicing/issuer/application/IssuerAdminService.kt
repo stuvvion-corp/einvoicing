@@ -38,6 +38,21 @@ class IssuerAdminService(
         return repo.createIssuer(ctx.organizationId, n.copy(taxId = if (n.jurisdiction == "CL") Rut.normalize(n.taxId) else n.taxId))
     }
 
+    /** Las secuencias son por ambiente: producción empieza su propia numeración. */
+    suspend fun changeEnvironment(ctx: RequestContext, issuerId: UUID, environment: Int) {
+        entitlements.requireInvoicing(ctx.organizationId)
+        requireOwn(ctx, issuerId)
+        if (environment !in 1..2) throw ValidationException(listOf("environment debe ser 1 (pruebas) o 2 (producción)"))
+        if (environment == 2) {
+            val cert = repo.certificateMetadata(ctx.organizationId, issuerId)
+            val now = Instant.now(clock)
+            if (cert == null || now.isBefore(cert.notBefore) || now.isAfter(cert.notAfter)) {
+                throw ConflictException("para pasar a producción el emisor necesita un certificado de firma vigente")
+            }
+        }
+        repo.updateEnvironment(ctx.organizationId, issuerId, environment)
+    }
+
     suspend fun createEstablishment(ctx: RequestContext, issuerId: UUID, code: String, address: String): UUID {
         requireOwn(ctx, issuerId)
         if (!code.matches(Regex("^[0-9]{3}$"))) throw ValidationException(listOf("code debe tener 3 dígitos"))

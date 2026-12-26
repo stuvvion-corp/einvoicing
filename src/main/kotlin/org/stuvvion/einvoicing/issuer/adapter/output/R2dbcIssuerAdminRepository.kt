@@ -46,6 +46,11 @@ class R2dbcIssuerAdminRepository(
         return id
     }
 
+    override suspend fun updateEnvironment(org: UUID, issuerId: UUID, environment: Int) {
+        db.sql("UPDATE einvoicing.issuer SET environment = :env WHERE organization_id = :o AND id = :i")
+            .bind("env", environment.toShort()).bind("o", org).bind("i", issuerId).fetch().rowsUpdated().awaitSingle()
+    }
+
     override suspend fun jurisdictionOf(org: UUID, issuerId: UUID): String? =
         db.sql("SELECT jurisdiction FROM einvoicing.issuer WHERE organization_id=:o AND id=:i").bind("o", org).bind("i", issuerId)
             .map { r -> r.get("jurisdiction", String::class.java)!!.trim() }.one().awaitSingleOrNull()
