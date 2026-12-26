@@ -58,3 +58,7 @@ Pendiente: compilar y ejecutar tests; Chile 56/61/52 y emisión CL; validar cont
 ## Estado 2026-12-22 — RIDE en PDF con código de barras
 - `GET /api/v1/invoices/{id}/ride.pdf` (OpenHTMLtoPDF sobre el RIDE XHTML) con Code 128 de la clave de acceso (zxing); el correo adjunta el PDF y cae a HTML si el render falla.
 - Verificado: 103/103 `./gradlew test -PjavaVersion=21`; el código de barras generado se decodifica de vuelta a la clave exacta. NO verificado: aceptación visual contra el formato RIDE del SRI por un contador, ni envío real por Resend.
+
+## Estado 2026-12-26 — Compra de certificados (Uanataca Precompra)
+- Adaptador, API, seguimiento y migración V15 (docs/25). Apagado por defecto.
+- Verificado: 126/126 `test` y 3/3 `integrationTest` (PostgreSQL 16 local, proveedor simulado). NO verificado: `api-test` de Uanataca.

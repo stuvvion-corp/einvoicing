@@ -3,51 +3,60 @@ package org.stuvvion.einvoicing.certificate
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
+import org.stuvvion.einvoicing.certificate.enrollment.application.CertificateApplication
+import java.math.BigDecimal
+import java.time.Instant
 import java.util.UUID
 
 /**
- * Capa de abstracción de proveedores de certificados/firma remota (Uanataca/Namirial u otros), prompt maestro §7.
- *
- * Estado (2026-12-13): la documentación pública de Uanataca (namirial.atlassian.net, espacio BES) describe la
- * arquitectura de SignBox Optimizer (despliegue Docker, parámetros de apariencia PDF, webhooks `url_out`/`urlback`),
- * pero NO publica el contrato de endpoints (rutas, autenticación, esquemas) de RA, One-Shot, SignBox ni VOL: la
- * referencia está en un visor JS externo no legible y no hay credenciales sandbox. Por regla del proyecto no se
- * inventan endpoints: no existe adaptador HTTP hasta recibir el contrato oficial (ver docs/25_PROVEEDORES_CERTIFICADOS.md).
+ * Proveedor que EMITE certificados de firma (prompt maestro §7). Adaptador disponible: Uanataca Ecuador, API de Precompra
+ * (`UanatacaPrecompraClient`, docs/25_PROVEEDORES_CERTIFICADOS.md).
  *
  * La firma de comprobantes NO depende de este puerto: el SRI exige XAdES-BES con el P12 del emisor, que se firma
- * localmente (XadesSigning). Un proveedor sirve para emisión/renovación del certificado y, si lo soporta, firma remota.
+ * localmente (XadesSigning).
  */
 interface CertificateProviderPort {
     val providerId: String
     fun capabilities(): Set<ProviderCapability>
-    /** Solicitud de emisión/renovación de un certificado para un emisor. Idempotente por [idempotencyKey]. */
-    suspend fun requestCertificate(request: CertificateRequest): ProviderOperation
-    suspend fun operationStatus(providerReference: String): ProviderOperation
+    suspend fun products(): List<CertificateProduct>
+
+    /**
+     * Envía la solicitud y devuelve la referencia del proveedor. CONSUME SALDO. El proveedor no ofrece idempotencia, así que:
+     * - [ProviderRejectedException]: con certeza no se creó.
+     * - [ProviderUncertainException]: pudo crearse; no se reintenta, se concilia con [findByHolder].
+     */
+    suspend fun submit(application: CertificateApplication, companyRuc: String?): UUID
+    suspend fun find(reference: UUID): ProviderRecord?
+    suspend fun findByHolder(identification: String): List<ProviderRecord>
+    suspend fun balance(): BigDecimal
 }
 
-enum class ProviderCapability { ISSUE_CERTIFICATE, RENEW_CERTIFICATE, OPERATION_STATUS, REMOTE_XADES_SIGNATURE }
+enum class ProviderCapability { ISSUE_CERTIFICATE, OPERATION_STATUS }
 
-data class CertificateRequest(
-    val organizationId: UUID, val issuerId: UUID, val idempotencyKey: String,
-    val holderIdentification: String, val holderType: HolderType, val renewal: Boolean,
+/** Sin precio: el del proveedor es el costo de STUVVION, no la tarifa del cliente. */
+data class CertificateProduct(val id: UUID, val code: String, val name: String)
+
+data class ProviderRecord(
+    val reference: UUID, val identification: String, val productId: UUID?, val requestedAt: Instant?,
+    /** Estado tal como lo informa el proveedor. */
+    val rawStatus: String,
 )
-enum class HolderType { NATURAL_PERSON, LEGAL_ENTITY_MEMBER }
-
-data class ProviderOperation(val providerReference: String, val status: Status, val detail: String? = null) {
-    /** PENDING_HUMAN = requiere validación de identidad/RAO u otro paso presencial del proveedor. */
-    enum class Status { SUBMITTED, PENDING_HUMAN, ISSUED, REJECTED, FAILED }
-}
 
 class ProviderNotAvailableException(message: String) : RuntimeException(message)
+class ProviderRejectedException(message: String) : RuntimeException(message)
+class ProviderUncertainException(message: String) : RuntimeException(message)
 
 /** Implementación por defecto: ningún proveedor configurado. Falla explícitamente; nunca simula éxito. */
 class NoCertificateProvider : CertificateProviderPort {
     override val providerId = "none"
     override fun capabilities(): Set<ProviderCapability> = emptySet()
-    override suspend fun requestCertificate(request: CertificateRequest): ProviderOperation =
+    override suspend fun products() = unavailable()
+    override suspend fun submit(application: CertificateApplication, companyRuc: String?) = unavailable()
+    override suspend fun find(reference: UUID) = unavailable()
+    override suspend fun findByHolder(identification: String) = unavailable()
+    override suspend fun balance() = unavailable()
+    private fun unavailable(): Nothing =
         throw ProviderNotAvailableException("no hay proveedor de certificados integrado: cargue el P12 del emisor (PUT /api/v1/issuers/{id}/certificate)")
-    override suspend fun operationStatus(providerReference: String): ProviderOperation =
-        throw ProviderNotAvailableException("no hay proveedor de certificados integrado")
 }
 
 @Configuration

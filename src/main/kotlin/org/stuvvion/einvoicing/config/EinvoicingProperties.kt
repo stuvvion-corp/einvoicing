@@ -17,7 +17,18 @@ data class EinvoicingProperties(
     val session: Session = Session(),
     val certificates: Certificates = Certificates(),
     val mail: Mail = Mail(),
+    val uanataca: Uanataca = Uanataca(),
 ) {
+    /** API de Precompra de Uanataca Ecuador (docs/25). Cada solicitud gasta saldo de STUVVION: solo las organizaciones listadas pueden usarla. */
+    data class Uanataca(
+        val enabled: Boolean = false, val baseUrl: String = "https://api-test.uanatacaec.com/piccolos",
+        val username: String = "", val password: String = "", val timeoutMs: Long = 45_000,
+        val allowedOrganizations: List<java.util.UUID> = emptyList(),
+        /** La documentación describe un objeto, pero su ejemplo lo envuelve en un arreglo. Por confirmar en pruebas. */
+        val bodyAsArray: Boolean = false,
+    ) {
+        override fun toString() = "Uanataca(enabled=$enabled, baseUrl=$baseUrl)"
+    }
     /** Correo saliente (Resend). Vacío = el envío de códigos falla de forma explícita. */
     data class Mail(val resendApiKey: String = "", val from: String = "", val apiUrl: String = "https://api.resend.com")
     /** Avisos de caducidad del certificado de firma (días antes; 0 = ya vencido se avisa siempre). */
