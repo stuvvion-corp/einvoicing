@@ -33,6 +33,11 @@ class R2dbcCatalogRepository(private val db: DatabaseClient) : CatalogRepository
         db.sql("SELECT $cols FROM einvoicing.catalog_item WHERE organization_id=:o AND id=:i AND active").bind("o", org).bind("i", id)
             .map { r -> map(r) }.one().awaitSingleOrNull()
 
+    override suspend fun lastCodeNumber(org: UUID, prefix: String): Int =
+        db.sql("SELECT coalesce(max(substring(code FROM '[0-9]+$')::bigint), 0) AS n FROM einvoicing.catalog_item " +
+            "WHERE organization_id=:o AND code ~ :r").bind("o", org).bind("r", "^$prefix-[0-9]{1,9}$")
+            .map { r -> r.get("n", Number::class.java)!!.toInt() }.one().awaitSingle()
+
     override suspend fun existsCode(org: UUID, code: String, exceptId: UUID?): Boolean {
         var s = db.sql("SELECT 1 AS x FROM einvoicing.catalog_item WHERE organization_id=:o AND code=:c" + if (exceptId != null) " AND id<>:e" else "")
             .bind("o", org).bind("c", code)

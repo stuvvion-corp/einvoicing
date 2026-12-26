@@ -190,6 +190,15 @@ class EmissionFlowIT {
             "matrixAddress" to "AV. AMAZONAS N21-147, QUITO", "environment" to 1))
         val est = id(owner, "/api/v1/issuers/$issuer/establishments", mapOf("code" to "001", "address" to "AV. AMAZONAS N21-147, QUITO"))
         val point = id(owner, "/api/v1/issuers/$issuer/establishments/$est/emission-points", mapOf("code" to "001"))
+        // Códigos automáticos de catálogo con el nombre de la empresa, y numeración que ya venía de otro sistema.
+        fun product(name: String) = id(owner, "/api/v1/catalog", mapOf("name" to name, "unitPrice" to 1, "companyName" to "stuvvion"))
+        product("A"); product("B")
+        owner.get().uri("/api/v1/catalog").exchange().expectStatus().isOk.expectBody()
+            .jsonPath("$.items[0].code").isEqualTo("STV-0001").jsonPath("$.items[1].code").isEqualTo("STV-0002")
+        val sequences = "/api/v1/issuers/$issuer/emission-points/$point/sequences"
+        for (last in listOf(150, 3)) owner.put().uri(sequences).contentType(MediaType.APPLICATION_JSON)
+            .bodyValue(mapOf("last" to mapOf("01" to last))).exchange().expectStatus().isNoContent
+        owner.get().uri(sequences).exchange().expectStatus().isOk.expectBody().jsonPath("$.last['01']").isEqualTo(150)
         // El plan simulado permite un emisor y un punto de emisión: el segundo se rechaza.
         owner.post().uri("/api/v1/issuers").contentType(MediaType.APPLICATION_JSON)
             .bodyValue(mapOf("taxId" to "1790012345001", "legalName" to "OTRO", "matrixAddress" to "QUITO", "environment" to 1)).exchange().expectStatus().isEqualTo(402)

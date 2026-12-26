@@ -1,5 +1,7 @@
 package org.stuvvion.einvoicing.issuer.adapter.output
 
+import kotlinx.coroutines.reactive.asFlow
+import kotlinx.coroutines.flow.toList
 import org.stuvvion.einvoicing.shared.NotFoundException
 import org.stuvvion.einvoicing.shared.ConflictException
 import kotlinx.coroutines.reactor.awaitSingle
@@ -64,17 +66,47 @@ class R2dbcIssuerAdminRepository(
         return id
     }
 
-    override suspend fun createEmissionPoint(org: UUID, issuerId: UUID, establishmentId: UUID, code: String): UUID {
+    override suspend fun createEmissionPoint(org: UUID, issuerId: UUID, establishmentId: UUID, code: String?): UUID {
         // El establecimiento debe ser del mismo emisor y organización.
         val ok = db.sql("SELECT 1 FROM einvoicing.establishment WHERE id=:e AND issuer_id=:i AND organization_id=:o")
             .bind("e", establishmentId).bind("i", issuerId).bind("o", org).map { _ -> 1 }.one().awaitSingleOrNull()
         if (ok == null) throw NotFoundException("establecimiento no encontrado")
         val id = UUID.randomUUID()
+        val assigned = code ?: db.sql("SELECT coalesce(max(code::int), 0) + 1 AS n FROM einvoicing.emission_point WHERE establishment_id=:e AND organization_id=:o")
+            .bind("e", establishmentId).bind("o", org).map { r -> r.get("n", Number::class.java)!!.toInt() }.one().awaitSingle()
+            .let { if (it > 999) throw ConflictException("no quedan códigos de punto de emisión") else it.toString().padStart(3, '0') }
         try {
             db.sql("INSERT INTO einvoicing.emission_point (id, organization_id, establishment_id, code) VALUES (:id,:o,:e,:c)")
-                .bind("id", id).bind("o", org).bind("e", establishmentId).bind("c", code).fetch().rowsUpdated().awaitSingle()
-        } catch (e: DuplicateKeyException) { throw ConflictException("el punto de emisión $code ya existe") }
+                .bind("id", id).bind("o", org).bind("e", establishmentId).bind("c", assigned).fetch().rowsUpdated().awaitSingle()
+        } catch (e: DuplicateKeyException) { throw ConflictException("el punto de emisión $assigned ya existe") }
         return id
+    }
+
+    override suspend fun sequences(org: UUID, issuerId: UUID, pointId: UUID): Map<String, Long> {
+        requirePoint(org, issuerId, pointId)
+        return db.sql("SELECT document_type, last_value FROM einvoicing.document_sequence WHERE emission_point_id=:p AND organization_id=:o AND environment=2")
+            .bind("p", pointId).bind("o", org)
+            .map { r -> r.get("document_type", String::class.java)!! to r.get("last_value", Number::class.java)!!.toLong() }
+            .all().asFlow().toList().toMap()
+    }
+
+    override suspend fun raiseSequences(org: UUID, issuerId: UUID, pointId: UUID, last: Map<String, Long>) {
+        requirePoint(org, issuerId, pointId)
+        tx.executeAndAwait {
+            last.forEach { (type, value) ->
+                db.sql("INSERT INTO einvoicing.document_sequence (emission_point_id, organization_id, document_type, environment, last_value) " +
+                    "VALUES (:p,:o,:t,2,:v) ON CONFLICT (emission_point_id, document_type, environment) " +
+                    "DO UPDATE SET last_value = greatest(einvoicing.document_sequence.last_value, excluded.last_value), updated_at = now()")
+                    .bind("p", pointId).bind("o", org).bind("t", type).bind("v", value).fetch().rowsUpdated().awaitSingle()
+            }
+        }
+    }
+
+    private suspend fun requirePoint(org: UUID, issuerId: UUID, pointId: UUID) {
+        db.sql("SELECT 1 FROM einvoicing.emission_point p JOIN einvoicing.establishment e ON e.id = p.establishment_id " +
+            "WHERE p.id=:p AND p.organization_id=:o AND e.issuer_id=:i")
+            .bind("p", pointId).bind("o", org).bind("i", issuerId).map { _ -> 1 }.one().awaitSingleOrNull()
+            ?: throw NotFoundException("punto de emisión no encontrado")
     }
 
     override suspend fun certificateMetadata(org: UUID, issuerId: UUID): CertificateMetadata? =
