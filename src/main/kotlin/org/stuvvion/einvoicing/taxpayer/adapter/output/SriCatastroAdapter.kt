@@ -13,9 +13,8 @@ import tools.jackson.databind.JsonNode
 import java.time.Duration
 
 /**
- * Catastro público del SRI (srienlinea.sri.gob.ec). Sin clave. SIN documentación oficial: los nombres de ruta y campos se
- * tomaron del uso público del servicio y NO se pudieron probar desde el entorno de desarrollo (sin salida de red): verificar con
- * un RUC conocido desde el servidor. Se apaga con `einvoicing.taxpayer.sri.enabled=false`.
+ * Catastro público del SRI (srienlinea.sri.gob.ec). Sin clave. SIN documentación oficial; rutas y campos comprobados contra el
+ * servicio real el 2026-12-25. Se apaga con `einvoicing.taxpayer.sri.enabled=false`.
  */
 @Component
 @Order(2)
@@ -23,7 +22,10 @@ import java.time.Duration
 class SriCatastroAdapter(props: EinvoicingProperties) : TaxpayerRegistryPort {
     override val name = "sri-catastro"
     private val cfg = props.taxpayer.sri
-    private val http = WebClient.builder().baseUrl(cfg.baseUrl).build()
+    // El SRI deja sin respuesta a algunos agentes (p. ej. curl): se envía uno explícito. Las sociedades grandes traen miles de establecimientos.
+    private val http = WebClient.builder().baseUrl(cfg.baseUrl)
+        .defaultHeader("User-Agent", "Mozilla/5.0 (compatible; STUVVION-Facturacion/1.0)")
+        .codecs { it.defaultCodecs().maxInMemorySize(4 * 1024 * 1024) }.build()
     private val base = "/sri-catastro-sujeto-servicio-internet/rest"
 
     override suspend fun find(ruc: String): Taxpayer? = try {
