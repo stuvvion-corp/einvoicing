@@ -26,6 +26,13 @@ class WorkspaceController(private val svc: WorkspaceQueryService) {
         @RequestParam(required = false) environment: Int?, @RequestParam(defaultValue = "25") limit: Int, @RequestParam(defaultValue = "0") offset: Int,
     ) = svc.search(Authz.actor(jwt).organizationId, filter(type, state, q, from, to, environment), limit, offset)
 
+    @GetMapping("/documents/stats")
+    suspend fun stats(
+        @AuthenticationPrincipal jwt: Jwt,
+        @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) from: LocalDate,
+        @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) to: LocalDate?,
+    ) = svc.stats(Authz.actor(jwt).organizationId, filter(null, null, null, from, to, null))
+
     @GetMapping("/documents/export")
     suspend fun export(
         @AuthenticationPrincipal jwt: Jwt, @RequestParam(required = false) type: String?, @RequestParam(required = false) state: String?,

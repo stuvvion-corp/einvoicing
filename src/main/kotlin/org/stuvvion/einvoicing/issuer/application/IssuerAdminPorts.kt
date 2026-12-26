@@ -12,6 +12,7 @@ data class NewIssuer(
 
 interface IssuerAdminRepository {
     suspend fun createIssuer(org: UUID, n: NewIssuer): UUID
+    suspend fun updateEnvironment(org: UUID, issuerId: UUID, environment: Int)
     suspend fun jurisdictionOf(org: UUID, issuerId: UUID): String?
     suspend fun createEstablishment(org: UUID, issuerId: UUID, code: String, address: String): UUID
     suspend fun createEmissionPoint(org: UUID, issuerId: UUID, establishmentId: UUID, code: String): UUID

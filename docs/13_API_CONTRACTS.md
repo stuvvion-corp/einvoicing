@@ -24,6 +24,7 @@ No existen endpoints de auth. Pendiente: alta de emisor/establecimiento/punto/ce
 | POST | `/api/v1/issuers` | Alta de emisor (`jurisdiction` EC\|CL) |
 | POST | `/api/v1/issuers/{id}/establishments` , `…/{eid}/emission-points` | Alta de establecimiento y punto |
 | PUT/GET | `/api/v1/issuers/{id}/certificate` | Carga única del P12 (multipart `p12`,`password`) / estado y vencimiento |
+| PUT | `/api/v1/issuers/{id}/environment` | `{"environment":1|2}`; solo OWNER; producción exige certificado vigente |
 Pendiente: restringir altas a rol de administrador del tenant cuando Management defina el scope.
 
 

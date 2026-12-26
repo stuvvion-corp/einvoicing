@@ -10,7 +10,7 @@ Referencia de experiencia de uso: Contifinanzas (menú Vender → Comprobantes /
 | Frontend Vue 3 (`web/`) | **Compila** (`vue-tsc` + `vite build`), 3 pruebas de totales pasan, capturas revisadas contra un servidor simulado |
 | Backend Kotlin nuevo | **Escrito, NO compilado** (sin acceso a Maven Central/Gradle en el entorno). Esperar errores de compilación menores |
 | Pruebas Kotlin nuevas (`EcuadorIdTest`, `TaxpayerLookupServiceTest`) | Escritas, no ejecutadas. Los vectores de cédula/RUC se generaron con el mismo algoritmo en Python |
-| Catastro público del SRI (`SriCatastroAdapter`) | Rutas tomadas del uso público; sin documentación oficial. Activado por defecto, no probado contra el SRI |
+| Catastro público del SRI (`SriCatastroAdapter`) | Sin documentación oficial. Activado por defecto; rutas y campos comprobados contra el SRI el 2026-12-25 |
 | Canje SSO con Management | Escrito contra `docs/CUSTOMER_AUTH.md` y `SsoIdentityResponse` de Management. No probado de extremo a extremo |
 
 ## Por qué el RUC no traía datos y cómo se resuelve

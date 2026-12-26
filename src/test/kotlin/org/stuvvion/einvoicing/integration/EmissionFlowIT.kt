@@ -153,6 +153,14 @@ class EmissionFlowIT {
         owner.put().uri("/api/v1/issuers/$issuer/certificate").contentType(MediaType.MULTIPART_FORM_DATA)
             .body(BodyInserters.fromMultipartData(parts)).exchange().expectStatus().isOk
 
+        // Pruebas y producción: solo OWNER; producción exige certificado vigente (aquí ya cargado).
+        fun env(role: String, value: Int) = client(orgA, role).put().uri("/api/v1/issuers/$issuer/environment")
+            .contentType(MediaType.APPLICATION_JSON).bodyValue(mapOf("environment" to value)).exchange()
+        env("MEMBER", 2).expectStatus().isForbidden
+        env("OWNER", 3).expectStatus().isEqualTo(422)
+        env("OWNER", 2).expectStatus().isNoContent
+        env("OWNER", 1).expectStatus().isNoContent
+
         val invoice = mapOf(
             "emissionPointId" to point, "issueDate" to LocalDate.now(java.time.ZoneId.of("America/Guayaquil")).toString(),
             "buyer" to mapOf("idType" to "05", "id" to "1710034065", "name" to "JUAN PEREZ", "email" to "cliente@example.com"),
@@ -165,6 +173,8 @@ class EmissionFlowIT {
         val first = emit()
         val docId = first["id"] as String
         assertEquals(docId, emit()["id"], "misma Idempotency-Key => mismo comprobante")
+        member.get().uri("/api/v1/documents/stats?from=${LocalDate.now(java.time.ZoneId.of("America/Guayaquil"))}").exchange().expectStatus().isOk
+            .expectBody().jsonPath("$[0].documentType").isEqualTo("01").jsonPath("$[0].count").isEqualTo(1)
 
         // El worker procesa: firma -> recepción -> autorización.
         var state = ""
