@@ -35,8 +35,7 @@ object EcuadorId {
 
     fun isValidCedula(id: String): Boolean {
         if (id.length != 10 || !id.all { it.isDigit() }) return false
-        val province = id.substring(0, 2).toInt()
-        if (province !in 1..24 && province != 30) return false
+        if (!validProvince(id)) return false
         if (id[2].digitToInt() >= 6) return false
         var sum = 0
         for (i in 0 until 9) {
@@ -57,18 +56,11 @@ object EcuadorId {
         val third = id[2].digitToInt()
         val ok = when {
             third < 6 -> isValidCedula(id.substring(0, 10)) && id.substring(10).toInt() >= 1
-            third == 6 -> mod11(id.substring(0, 9), intArrayOf(3, 2, 7, 6, 5, 4, 3, 2), 8) && id.substring(9).toInt() >= 1
-            third == 9 -> mod11(id.substring(0, 10), intArrayOf(4, 3, 2, 7, 6, 5, 4, 3, 2), 9) && id.substring(10).toInt() >= 1
+            third == 6 || third == 9 -> validProvince(id) && id.substring(10).toInt() >= 1
             else -> false
         }
-        return if (ok) emptyList() else listOf("RUC inválido (dígito verificador o establecimiento incorrecto)")
+        return if (ok) emptyList() else listOf("RUC inválido (provincia, dígito verificador o establecimiento incorrecto)")
     }
 
-    private fun mod11(digits: String, coef: IntArray, checkIndex: Int): Boolean {
-        var sum = 0
-        for (i in coef.indices) sum += digits[i].digitToInt() * coef[i]
-        val r = sum % 11
-        val dv = if (r == 0) 0 else 11 - r
-        return dv != 10 && dv == digits[checkIndex].digitToInt()
-    }
+    private fun validProvince(id: String) = id.take(2).toInt().let { it in 1..24 || it == 30 }
 }

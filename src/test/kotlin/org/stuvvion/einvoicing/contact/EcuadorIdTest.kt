@@ -18,7 +18,10 @@ class EcuadorIdTest {
         assertTrue(EcuadorId.isValidRuc("1790000001001"))
         assertTrue(EcuadorId.isValidRuc("1760000150001"))
         assertFalse(EcuadorId.isValidRuc("1710034065000")) // establecimiento 000
-        assertFalse(EcuadorId.isValidRuc("1790000002001")) // dv incorrecto
+        assertTrue(EcuadorId.isValidRuc("1790000002001"))  // sociedad sin módulo 11: el SRI las emite
+        assertFalse(EcuadorId.isValidRuc("9990000002001")) // provincia inexistente
+        assertFalse(EcuadorId.isValidRuc("1790000002000")) // establecimiento 000
+        assertFalse(EcuadorId.isValidRuc("1710034066001")) // persona natural con cédula inválida
         assertFalse(EcuadorId.isValidRuc("17100340650"))   // longitud
     }
 
