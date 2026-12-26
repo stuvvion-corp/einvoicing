@@ -65,7 +65,7 @@ class CertificateExpiryTest {
         val p = NoCertificateProvider()
         assertTrue(p.capabilities().isEmpty())
         assertThrows(ProviderNotAvailableException::class.java) {
-            kotlinx.coroutines.runBlocking { p.operationStatus("x") }
+            kotlinx.coroutines.runBlocking { p.find(UUID.randomUUID()) }
         }
     }
 }

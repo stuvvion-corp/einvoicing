@@ -69,6 +69,25 @@ class EmissionFlowIT {
             start()
         }
 
+        private val CERT_ORG: UUID = UUID.randomUUID()
+        private const val PRODUCT = "893c2379-3206-478d-8810-6b5b0a54c0e1"
+        private const val REQUEST_REF = "0d963a7a-1b57-4d5e-9f68-a3d5fbd1a9f2"
+        val certificateSubmissions = java.util.concurrent.atomic.AtomicInteger()
+
+        /** Uanataca Precompra simulado según su documentación v1.1. */
+        private val uanataca = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+            createContext("/auth/login") { reply(it, """{"access_token":"jwt","token_type":"Bearer","expires_in":305}""", "application/json") }
+            createContext("/uanacredits/balance") { reply(it, "1250.75", "application/json") }
+            createContext("/products") { reply(it, """[{"uuid":"$PRODUCT","code":"PN001","name":"Persona Natural Archivo 1 año","price":10.0,"active":true}]""", "application/json") }
+            createContext("/certificateRequests") {
+                if (it.requestMethod == "POST") {
+                    it.requestBody.readAllBytes(); certificateSubmissions.incrementAndGet()
+                    it.responseHeaders.add("Location", "/certificateRequests/$REQUEST_REF"); it.sendResponseHeaders(201, -1); it.close()
+                } else reply(it, """[{"uuid":"$REQUEST_REF","identification":"1710034065","productUuid":"$PRODUCT","status":"ISSUED","requestDate":"2026-12-26T10:00:00.000+00:00"}]""", "application/json")
+            }
+            start()
+        }
+
         private fun reply(ex: com.sun.net.httpserver.HttpExchange, body: String, type: String = "text/xml;charset=UTF-8") {
             ex.requestBody.readAllBytes()
             val b = body.toByteArray()
@@ -91,11 +110,13 @@ class EmissionFlowIT {
             r.add("SRI_RECEPCION_TEST") { "$s/rec" }; r.add("SRI_AUTORIZACION_TEST") { "$s/aut" }
             r.add("SRI_RECEPCION_PROD") { "$s/rec" }; r.add("SRI_AUTORIZACION_PROD") { "$s/aut" }
             r.add("PROVIDER_RUC") { "1790000000001" }; r.add("PROVIDER_LEGAL_NAME") { "PROVEEDOR DE PRUEBA S.A." }
+            r.add("UANATACA_ENABLED") { "true" }; r.add("UANATACA_BASE_URL") { "http://127.0.0.1:${uanataca.address.port}" }
+            r.add("UANATACA_USERNAME") { "u" }; r.add("UANATACA_PASSWORD") { "p" }; r.add("UANATACA_ALLOWED_ORGANIZATIONS") { "$CERT_ORG" }
             r.add("einvoicing.outbox.poll-interval-ms") { "200" }
             r.add("einvoicing.certificates.watch-interval-minutes") { "0" }
         }
 
-        @JvmStatic @AfterAll fun shutdown() { sri.stop(0); management.stop(0) }
+        @JvmStatic @AfterAll fun shutdown() { sri.stop(0); management.stop(0); uanataca.stop(0) }
     }
 
     @Autowired lateinit var ctx: org.springframework.context.ApplicationContext
@@ -113,6 +134,38 @@ class EmissionFlowIT {
     private fun id(c: WebTestClient, uri: String, body: Any): UUID =
         UUID.fromString(c.post().uri(uri).contentType(MediaType.APPLICATION_JSON).bodyValue(body).exchange()
             .expectStatus().isCreated.expectBody(Map::class.java).returnResult().responseBody!!["id"] as String)
+
+    @Autowired lateinit var certificateRequests: org.stuvvion.einvoicing.certificate.enrollment.application.CertificateRequestService
+
+    @Test
+    fun `solicitud de certificado a Uanataca - idempotente, una abierta por emisor, seguimiento hasta ISSUED y aislamiento`() {
+        val owner = client(CERT_ORG, "OWNER")
+        val issuer = id(owner, "/api/v1/issuers", mapOf("taxId" to "1710034065001", "legalName" to "TITULAR", "matrixAddress" to "QUITO", "environment" to 1))
+        val uri = "/api/v1/issuers/$issuer/certificate-requests"
+        val jpeg = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 1)
+        fun form(city: String = "Quito") = MultipartBodyBuilder().apply {
+            part("data", """{"productId":"$PRODUCT","idType":"CEDULA","identification":"1710034065","fingerprintCode":"V1234","names":"Ana","lastName1":"Paz","birthDate":"1990-05-15",
+                "nationality":"Ecuatoriana","sex":"MUJER","phone":"0984123456","email":"ana@example.com","province":"Pichincha","city":"$city","address":"Colón","dataConsent":true}""", MediaType.APPLICATION_JSON)
+            listOf("frontIdentification", "backIdentification", "selfie").forEach { n ->
+                part(n, object : org.springframework.core.io.ByteArrayResource(jpeg) { override fun getFilename() = "$n.jpg" })
+            }
+        }.build()
+        fun submit(c: WebTestClient, key: String, city: String = "Quito") = c.post().uri(uri).header("Idempotency-Key", key)
+            .contentType(MediaType.MULTIPART_FORM_DATA).body(BodyInserters.fromMultipartData(form(city))).exchange()
+
+        owner.get().uri("/api/v1/certificate-products").exchange().expectStatus().isOk.expectBody().jsonPath("$[0].id").isEqualTo(PRODUCT).jsonPath("$[0].price").doesNotExist()
+        submit(client(CERT_ORG, "MEMBER"), "k1").expectStatus().isForbidden
+        submit(client(orgA, "OWNER"), "k1").expectStatus().isForbidden
+        repeat(2) { submit(owner, "k1").expectStatus().isAccepted.expectBody().jsonPath("$.status").isEqualTo("IN_REVIEW").jsonPath("$.providerReference").isEqualTo(REQUEST_REF) }
+        submit(owner, "k1", "Loja").expectStatus().isEqualTo(409)
+        submit(owner, "k2").expectStatus().isEqualTo(409)
+        assertEquals(1, certificateSubmissions.get(), "una sola compra")
+
+        assertEquals(1, kotlinx.coroutines.runBlocking { certificateRequests.poll() })
+        assertEquals(0, kotlinx.coroutines.runBlocking { certificateRequests.poll() })
+        owner.get().uri(uri).exchange().expectStatus().isOk.expectBody().jsonPath("$[0].status").isEqualTo("ISSUED")
+        client(orgA, "OWNER").get().uri(uri).exchange().expectStatus().isNotFound
+    }
 
     @Test
     fun `tener cuenta no basta - sin contratar el producto no se usa la API y cancelado solo consulta`() {

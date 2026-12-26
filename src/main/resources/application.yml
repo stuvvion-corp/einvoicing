@@ -22,6 +22,13 @@ einvoicing:
   certificates:   # avisos de caducidad del certificado de firma (docs/25)
     alert-days: ${CERT_ALERT_DAYS:30,15,7,1}
     watch-interval-minutes: ${CERT_WATCH_INTERVAL_MINUTES:360}
+  uanataca:   # compra de certificados, API de Precompra (docs/25)
+    enabled: ${UANATACA_ENABLED:false}
+    base-url: ${UANATACA_BASE_URL:https://api-test.uanatacaec.com/piccolos}   # producción: https://distribuidores.uanatacaec.com
+    username: ${UANATACA_USERNAME:}
+    password: ${UANATACA_PASSWORD:}
+    allowed-organizations: ${UANATACA_ALLOWED_ORGANIZATIONS:}   # UUID separados por coma; vacío = ninguna
+    body-as-array: ${UANATACA_BODY_AS_ARRAY:false}
   provider:   # Anexo 26 ficha SRI v2.34: datos del proveedor del sistema (OBLIGATORIO; sin ruc el arranque falla)
     ruc: ${PROVIDER_RUC}
     legal-name: ${PROVIDER_LEGAL_NAME}

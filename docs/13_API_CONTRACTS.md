@@ -30,3 +30,7 @@ Pendiente: restringir altas a rol de administrador del tenant cuando Management 
 
 ## Comprobantes adicionales (2026-11-30)
 `POST /api/v1/{credit-notes|debit-notes|withholdings|dispatch-guides|purchase-settlements}` — cuerpo `{emissionPointId, data}` + cabecera `Idempotency-Key`. `GET /api/v1/invoices/{id}/void-eligibility`, `POST /api/v1/invoices/{id}/void` (solo `OWNER`, requiere `confirmedInSriPortal`), `GET /api/v1/invoices/{id}/ride`. Altas de emisor/establecimiento/punto/certificado: solo `OWNER` (403 si no).
+
+
+## Compra de certificados (2026-12-26, solo OWNER, ver docs/25)
+`GET /api/v1/certificate-products`; `POST|GET /api/v1/issuers/{id}/certificate-requests` (POST multipart + `Idempotency-Key`, 202). 403 si la organización no está habilitada.
