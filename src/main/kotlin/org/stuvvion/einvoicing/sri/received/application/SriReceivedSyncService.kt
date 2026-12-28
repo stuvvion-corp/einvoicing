@@ -142,6 +142,7 @@ class SriReceivedSyncService(
                 credentials.markAuthentication(job.organizationId, job.issuerId, false, e.code)
                 update(job.id, "REQUIRES_USER_ACTION", imported = imported, duplicates = duplicates, error = e.code, finished = true)
             } else if (e.code == "SRI_REQUIRES_USER_ACTION") {
+                credentials.markRequiresUserAction(job.organizationId, job.issuerId, e.code)
                 update(job.id, "REQUIRES_USER_ACTION", imported = imported, duplicates = duplicates, error = e.code, finished = true)
             } else {
                 update(job.id, "FAILED", imported = imported, duplicates = duplicates, error = e.code, finished = true)
