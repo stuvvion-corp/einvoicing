@@ -115,8 +115,17 @@ class SriReceivedSyncService(
             val rows = try {
                 val additional = material.additionalId.toString(Charsets.UTF_8)
                 val password = material.password.toString(Charsets.UTF_8)
-                portal.authenticateAndFetch(issuer.ruc, additional, password,
-                    job.from, job.to)
+                val heartbeat = CoroutineScope(Dispatchers.IO).launch {
+                    while (isActive) {
+                        delay(60_000)
+                        update(job.id, "AUTHENTICATING")
+                    }
+                }
+                try {
+                    portal.authenticateAndFetch(issuer.ruc, additional, password, job.from, job.to)
+                } finally {
+                    heartbeat.cancel()
+                }
             } finally {
                 material.additionalId.fill(0)
                 material.password.fill(0)
