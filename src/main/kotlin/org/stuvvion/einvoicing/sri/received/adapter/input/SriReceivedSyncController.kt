@@ -7,12 +7,12 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal
 import org.springframework.security.oauth2.jwt.Jwt
 import org.springframework.web.bind.annotation.*
 import org.stuvvion.einvoicing.shared.Authz
-import org.stuvvion.einvoicing.sri.received.application.SriReceivedSyncRequest
+import org.stuvvion.einvoicing.sri.received.application.SriSyncRequest
 import org.stuvvion.einvoicing.sri.received.application.SriReceivedSyncService
 import java.time.LocalDate
 import java.util.UUID
 
-data class StartSriReceivedSyncRequest(
+data class StartSriSyncRequest(
     @field:NotNull val issuerId: UUID,
     @field:NotNull val dateFrom: LocalDate,
     @field:NotNull val dateTo: LocalDate,
@@ -26,9 +26,9 @@ class SriReceivedSyncController(private val sync: SriReceivedSyncService) {
     @ResponseStatus(HttpStatus.ACCEPTED)
     suspend fun start(
         @AuthenticationPrincipal jwt: Jwt,
-        @Valid @RequestBody body: StartSriReceivedSyncRequest,
+        @Valid @RequestBody body: StartSriSyncRequest,
     ) = Authz.actor(jwt).let { actor ->
-        sync.request(actor.organizationId, actor.id, SriReceivedSyncRequest(body.issuerId, body.dateFrom, body.dateTo))
+        sync.request(actor.organizationId, actor.id, SriSyncRequest(body.issuerId, body.dateFrom, body.dateTo))
     }
 
     @GetMapping("/sync/{id}")
