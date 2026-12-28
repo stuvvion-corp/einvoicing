@@ -40,7 +40,7 @@ class SriReceivedCredentialsController(
     ): SriCredentialChallengeResponse {
         val actor = Authz.actor(jwt)
         Authz.requireOwner(actor)
-        val issued = credentials.createChallenge(actor.organizationId, body.issuerId, actor.actorId)
+        val issued = credentials.createChallenge(actor.organizationId, body.issuerId, actor.id)
         return SriCredentialChallengeResponse(issued.first, issued.second)
     }
 
