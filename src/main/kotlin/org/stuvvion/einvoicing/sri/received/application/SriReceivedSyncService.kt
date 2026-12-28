@@ -156,7 +156,8 @@ class SriReceivedSyncService(
             // lo pendiente después de terminar el primer lote, sin detener el resto de documentos.
             for (row in pendingRows) {
                 update(job.id, "DOWNLOADING", total = rows.size, imported = imported, duplicates = duplicates)
-                val key = runCatching { AccessKey.parse(row.accessKey) }.getOrNull() ?: run {
+                val key = runCatching { AccessKey.parse(row.accessKey) }.getOrNull()
+                if (key == null) {
                     partial = true
                     continue
                 }
