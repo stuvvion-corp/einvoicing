@@ -6,10 +6,12 @@ kotlin = "2.3.21"                # igual que Management [VERIFICAR]
 springBoot = "4.1.2"             # igual que Management [VERIFICAR]
 dependencyManagement = "1.1.7"
 archunit = "1.4.1"
+jsoup = "1.21.2"
 dss = "6.4"                      # [VERIFICAR] última 6.x estable; sin RC/SNAPSHOT
 
 [libraries]
 boot-webflux = { module = "org.springframework.boot:spring-boot-starter-webflux" }
+jsoup = { module = "org.jsoup:jsoup", version.ref = "jsoup" }
 boot-webclient = { module = "org.springframework.boot:spring-boot-starter-webclient" }      # Boot 4: WebClient.Builder ya no viene con webflux
 boot-validation = { module = "org.springframework.boot:spring-boot-starter-validation" }
 boot-security = { module = "org.springframework.boot:spring-boot-starter-security" }

@@ -20,6 +20,8 @@ import java.time.ZoneOffset
 import java.util.Base64
 import java.util.UUID
 
+class SriCredentialsRequiredException(val errorCode: String) : RuntimeException(errorCode)
+
 data class SriCredentialMaterial(val additionalId: ByteArray, val password: ByteArray)
 
 data class SriStoredCredentialStatus(
@@ -104,7 +106,7 @@ class SriReceivedCredentialService(
                             .bind("now", now.atOffset(ZoneOffset.UTC)).bind("id", existing[0] as UUID)
                             .fetch().rowsUpdated().awaitSingle()
                     } else {
-                        db.sql("UPDATE einvoicing.sri_credential SET updated_at=:now WHERE id=:id")
+                        db.sql("UPDATE einvoicing.sri_credential SET status='PENDING',last_error_code=NULL,updated_at=:now WHERE id=:id")
                             .bind("now", now.atOffset(ZoneOffset.UTC)).bind("id", existing[0] as UUID)
                             .fetch().rowsUpdated().awaitSingle()
                     }
@@ -124,22 +126,31 @@ class SriReceivedCredentialService(
         ).bind("org", org).bind("issuer", issuerId).map { r ->
             Triple(r.get("sealed_additional_id", ByteArray::class.java)!!,
                 r.get("sealed_password", ByteArray::class.java)!!, r.get("status", String::class.java)!!.trim())
-        }.one().awaitSingleOrNull() ?: throw NotFoundException("credenciales SRI no configuradas")
+        }.one().awaitSingleOrNull() ?: throw SriCredentialsRequiredException("SRI_CREDENTIALS_REQUIRED")
         if (row.third == "INVALID" || row.third == "REQUIRES_USER_ACTION") {
-            throw ConflictException("las credenciales SRI requieren actualización")
+            throw SriCredentialsRequiredException("SRI_CREDENTIALS_INVALID")
         }
         return SriCredentialMaterial(vault.open(row.first, org, issuerId), vault.open(row.second, org, issuerId))
     }
 
     suspend fun markAuthentication(org: UUID, issuerId: UUID, valid: Boolean, errorCode: String? = null) {
         val now = Instant.now(clock).atOffset(ZoneOffset.UTC)
-        db.sql(
+        var spec = db.sql(
             "UPDATE einvoicing.sri_credential SET status=:status,last_authenticated_at=:authenticated," +
                 "last_error_code=:error,updated_at=:now WHERE organization_id=:org AND issuer_id=:issuer"
         ).bind("status", if (valid) "VALID" else "INVALID")
-            .bind("authenticated", if (valid) now else null)
-            .bind("error", errorCode?.take(64))
-            .bind("now", now).bind("org", org).bind("issuer", issuerId).fetch().rowsUpdated().awaitSingle()
+            .bind("now", now).bind("org", org).bind("issuer", issuerId)
+        spec = if (valid) spec.bind("authenticated", now) else spec.bindNull("authenticated", OffsetDateTime::class.java)
+        spec = if (errorCode == null) spec.bindNull("error", String::class.java) else spec.bind("error", errorCode.take(64))
+        spec.fetch().rowsUpdated().awaitSingle()
+    }
+
+    suspend fun markRequiresUserAction(org: UUID, issuerId: UUID, errorCode: String) {
+        db.sql(
+            "UPDATE einvoicing.sri_credential SET status='REQUIRES_USER_ACTION',last_error_code=:error,updated_at=:now " +
+                "WHERE organization_id=:org AND issuer_id=:issuer"
+        ).bind("error", errorCode.take(64)).bind("now", Instant.now(clock).atOffset(ZoneOffset.UTC))
+            .bind("org", org).bind("issuer", issuerId).fetch().rowsUpdated().awaitSingle()
     }
 
     suspend fun status(org: UUID, issuerId: UUID): SriStoredCredentialStatus? =

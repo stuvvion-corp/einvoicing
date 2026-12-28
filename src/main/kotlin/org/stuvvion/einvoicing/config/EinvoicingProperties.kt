@@ -74,11 +74,26 @@ data class EinvoicingProperties(
         val recepcionTest: String, val autorizacionTest: String, val recepcionProd: String, val autorizacionProd: String,
         val connectTimeoutMs: Int = 5000, val readTimeoutMs: Int = 30000, val maxConcurrentCalls: Int = 8,
         val authorizationDeadlineHours: Long = 24,
+        val portal: SriPortal = SriPortal(),
         /** Versión del XSD de factura. POR VALIDAR contra ficha v2.34 antes de producción (ver docs/04). */
         val invoiceSchemaVersion: String = "1.1.0",
         /** Feriados (ISO yyyy-MM-dd) que desplazan el plazo de anulación. Sin lista solo se consideran fines de semana. */
         val holidays: List<String> = emptyList(),
     )
+    data class SriPortal(
+        val baseUrl: String = "https://srienlinea.sri.gob.ec",
+        val menuPath: String = "",
+        val receivedPath: String = "",
+        val keycloakAuthorizePath: String = "/auth/realms/Internet/protocol/openid-connect/auth",
+        val keycloakTokenPath: String = "/auth/realms/Internet/protocol/openid-connect/token",
+        val keycloakClientId: String = "app-sri-claves-angular",
+        val keycloakRedirectUri: String = "https://srienlinea.sri.gob.ec/sri-en-linea//contribuyente/perfil",
+        val warmupPath: String = "/tuportal-internet/accederAplicacion.jspa?redireccion=57&idGrupo=55",
+        val timeoutMs: Long = 30_000,
+        val userAgent: String = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/128.0.0.0 Safari/537.36",
+    ) {
+        override fun toString() = "SriPortal(baseUrl=$baseUrl, menuPath=$menuPath, receivedPath=$receivedPath)"
+    }
     data class Signing(val maxConcurrent: Int = 4)
     data class Outbox(val pollIntervalMs: Long = 2000, val batchSize: Int = 20)
 }

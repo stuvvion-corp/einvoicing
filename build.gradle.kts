@@ -21,6 +21,7 @@ repositories { mavenCentral() }
 dependencies {
     implementation(libs.boot.webflux)
     implementation(libs.boot.webclient)
+    implementation(libs.jsoup)
     implementation(libs.boot.validation)
     implementation(libs.boot.security)
     implementation(libs.boot.oauth2.resource.server)   // valida tokens de Management por JWKS; NO hay login propio

@@ -51,6 +51,10 @@ CREATE TABLE einvoicing.sri_received_sync (
 );
 CREATE INDEX sri_received_sync_org_idx
     ON einvoicing.sri_received_sync (organization_id, issuer_id, created_at DESC);
+-- Una sola sesión del portal SRI por emisor/tenant a la vez; evita invalidaciones y carreras entre consultas.
+CREATE UNIQUE INDEX sri_received_sync_one_active_per_issuer
+    ON einvoicing.sri_received_sync (organization_id, issuer_id)
+    WHERE status IN ('AUTHENTICATING','EXTRACTING','DOWNLOADING','PROCESSING');
 
 ALTER TABLE einvoicing.received_document
     ADD COLUMN IF NOT EXISTS xml_sha256 char(64),

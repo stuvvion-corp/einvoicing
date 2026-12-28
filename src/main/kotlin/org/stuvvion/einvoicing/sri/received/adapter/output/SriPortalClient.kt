@@ -1,0 +1,293 @@
+package org.stuvvion.einvoicing.sri.received.adapter.output
+
+import org.jsoup.Jsoup
+import org.springframework.stereotype.Component
+import org.stuvvion.einvoicing.config.EinvoicingProperties
+import java.net.CookieManager
+import java.net.CookiePolicy
+import java.net.URI
+import java.net.URLEncoder
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
+import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
+import java.time.Duration
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.format.DateTimeFormatter
+import java.util.UUID
+
+data class SriReceivedRow(
+    val accessKey: String,
+    val counterpartId: String,
+    val counterpartName: String,
+    val issueDateFromKey: String,
+)
+
+class SriPortalException(val code: String, message: String) : RuntimeException(message)
+
+/**
+ * Cliente aislado por ejecución. CookieManager no se comparte entre organizaciones ni ejecuciones.
+ * El portal SRI usa Keycloak OIDC + sesión JSF; el código no persiste cookies ni tokens.
+ */
+@Component
+class SriPortalClient(private val props: EinvoicingProperties) {
+    private val cfg = props.sri.portal
+
+    fun authenticateAndFetch(ruc: String, additionalId: String, password: String, dateFrom: LocalDate, dateTo: LocalDate): List<SriReceivedRow> {
+        val from = YearMonth.from(dateFrom)
+        val to = YearMonth.from(dateTo)
+        require(ruc.matches(Regex("[0-9]{13}"))) { "RUC inválido" }
+        require(from <= to) { "rango de fechas inválido" }
+        require(from.plusMonths(59) >= to) { "el rango máximo permitido es 60 meses" }
+        if (cfg.menuPath.isBlank() || cfg.receivedPath.isBlank()) {
+            throw SriPortalException("SRI_PORTAL_PATHS_NOT_CONFIGURED", "Configura SRI_PORTAL_MENU_PATH y SRI_PORTAL_RECEIVED_PATH con las rutas vigentes del portal.")
+        }
+        val cookies = CookieManager().apply { setCookiePolicy(CookiePolicy.ACCEPT_ALL) }
+        val http = HttpClient.newBuilder()
+            .cookieHandler(cookies)
+            .connectTimeout(Duration.ofMillis(props.sri.connectTimeoutMs.toLong()))
+            .followRedirects(HttpClient.Redirect.NEVER)
+            .build()
+        val base = URI.create(cfg.baseUrl.trimEnd('/'))
+        validateSriHost(base)
+        val token = login(http, base, ruc, additionalId, password)
+        if (token.isBlank()) throw SriPortalException("SRI_AUTH_FAILED", "Keycloak no devolvió token de sesión.")
+        val rows = fetchReceived(http, base, ruc, dateFrom, dateTo)
+        return rows.distinctBy { it.accessKey }
+    }
+
+    private fun login(http: HttpClient, base: URI, ruc: String, additionalId: String, password: String): String {
+        val authorize = base.resolve(cfg.keycloakAuthorizePath).toString() + "?" + form(mapOf(
+            "client_id" to cfg.keycloakClientId,
+            "redirect_uri" to cfg.keycloakRedirectUri,
+            "state" to UUID.randomUUID().toString(),
+            "nonce" to UUID.randomUUID().toString(),
+            "response_mode" to "query",
+            "response_type" to "code",
+            "scope" to "openid",
+        ))
+        val page = send(http, "GET", URI.create(authorize))
+        if (page.statusCode() !in 200..399) throw SriPortalException("SRI_LOGIN_PAGE_FAILED", "No se pudo abrir el login del SRI (HTTP ${page.statusCode()}).")
+        requireNoCaptcha(page.body())
+        val doc = Jsoup.parse(page.body(), page.uri().toString())
+        val loginForm = doc.selectFirst("form#kc-form-login")
+            ?: throw SriPortalException("SRI_LOGIN_FORM_CHANGED", "El SRI no devolvió el formulario de autenticación esperado.")
+        val action = loginForm.absUrl("action").takeIf { it.isNotBlank() }
+            ?: throw SriPortalException("SRI_LOGIN_ACTION_MISSING", "El formulario Keycloak no tiene action.")
+        val hidden = loginForm.select("input[type=hidden][name]").associate { it.attr("name") to it.attr("value") }.toMutableMap()
+        val userField = loginForm.selectFirst("input[type=text][name],input[type=email][name]")?.attr("name")
+            ?: throw SriPortalException("SRI_LOGIN_FORM_CHANGED", "No se encontró el campo de usuario del SRI.")
+        val passField = loginForm.selectFirst("input[type=password][name]")?.attr("name")
+            ?: throw SriPortalException("SRI_LOGIN_FORM_CHANGED", "No se encontró el campo de contraseña del SRI.")
+        val user = if (additionalId.isBlank()) ruc else "${ruc}[ad]${additionalId}"
+        // Esquema exigido por el formulario SRI actual, replicado del cliente de referencia suministrado.
+        val hashed = md5(password) + sha512(password)
+        hidden[userField] = user
+        hidden[passField] = hashed
+        // El formulario Keycloak del SRI también espera estos nombres explícitos (compatibilidad del portal de referencia).
+        hidden["username"] = user
+        hidden["password"] = hashed
+        hidden["usuario"] = ruc
+        hidden["ciAdicional"] = additionalId
+        val response = send(http, "POST", URI.create(action), hidden, page.uri().toString())
+        requireNoCaptcha(response.body())
+        val responseDoc = Jsoup.parse(response.body())
+        if (responseDoc.selectFirst(".kc-feedback-text") != null) {
+            throw SriPortalException("SRI_CREDENTIALS_REJECTED", "El SRI rechazó las credenciales. Actualízalas desde la extensión STUVVION.")
+        }
+        val location = response.headers().firstValue("location").orElse(null)
+            ?: throw SriPortalException("SRI_CREDENTIALS_REJECTED", "El SRI no aceptó las credenciales o requiere una acción adicional.")
+        val callback = base.resolve(location)
+        val code = callback.rawQuery?.split("&")?.mapNotNull {
+            val pair = it.split("=", limit = 2)
+            if (pair.firstOrNull() == "code") pair.getOrNull(1) else null
+        }?.firstOrNull()?.let { java.net.URLDecoder.decode(it, StandardCharsets.UTF_8) }
+            ?: throw SriPortalException("SRI_AUTH_CODE_MISSING", "Keycloak no devolvió código de autorización.")
+        val tokenResponse = send(http, "POST", base.resolve(cfg.keycloakTokenPath), mapOf(
+            "code" to code,
+            "grant_type" to "authorization_code",
+            "client_id" to cfg.keycloakClientId,
+            "redirect_uri" to cfg.keycloakRedirectUri,
+        ), callback.toString())
+        if (tokenResponse.statusCode() !in 200..299) throw SriPortalException("SRI_TOKEN_EXCHANGE_FAILED", "No se pudo completar el intercambio de sesión con el SRI.")
+        val accessToken = Regex("\\\"access_token\\\"\\s*:\\s*\\\"([^\\\"]+)\\\"")
+            .find(tokenResponse.body())?.groupValues?.getOrNull(1)
+            ?: throw SriPortalException("SRI_TOKEN_MISSING", "Keycloak no devolvió access_token.")
+        send(http, "GET", callback)
+        val warmup = send(http, "GET", base.resolve(cfg.warmupPath))
+        if (warmup.statusCode() !in 200..399) throw SriPortalException("SRI_SESSION_WARMUP_FAILED", "No se pudo inicializar la sesión del portal SRI.")
+        return accessToken
+    }
+
+    private fun fetchReceived(http: HttpClient, base: URI, ruc: String, dateFrom: LocalDate, dateTo: LocalDate): List<SriReceivedRow> {
+        val from = YearMonth.from(dateFrom)
+        val to = YearMonth.from(dateTo)
+        var page = send(http, "GET", base.resolve(cfg.menuPath))
+        var finalUri = page.uri()
+        for (hop in 0 until 5) {
+            val security = securityForm(page.body(), finalUri) ?: break
+            val response = send(http, "POST", security.first, security.second, finalUri.toString())
+            val location = response.headers().firstValue("location").orElse(null)
+            if (location != null) {
+                page = send(http, "GET", finalUri.resolve(location))
+                finalUri = page.uri()
+            } else {
+                page = response
+                finalUri = security.first
+            }
+        }
+        if (finalUri.toString().contains("/sri-en-linea/contribuyente/perfil")) {
+            throw SriPortalException("SRI_SESSION_INVALIDATED", "El SRI invalidó la sesión durante la navegación.")
+        }
+        page = send(http, "GET", base.resolve(cfg.receivedPath))
+        requireNoCaptcha(page.body())
+        if (page.statusCode() !in 200..399) throw SriPortalException("SRI_RECEIVED_PAGE_FAILED", "No se pudo abrir comprobantes recibidos en el SRI.")
+        var form = parseJsfForm(page.body(), page.uri())
+        val all = mutableListOf<SriReceivedRow>()
+        var month = from
+        while (month <= to) {
+            val fields = form.fields.toMutableMap()
+            fields["frmPrincipal:ano"] = month.year.toString()
+            fields["frmPrincipal:mes"] = month.monthValue.toString()
+            fields["frmPrincipal:dia"] = "0"
+            fields["javax.faces.partial.ajax"] = "true"
+            fields["javax.faces.source"] = "frmPrincipal:btnConsultarSinRe"
+            fields["javax.faces.partial.execute"] = "@all"
+            fields["javax.faces.partial.render"] = "frmPrincipal:panelListaComprobantes frmPrincipal:tablaCompRecibidos"
+            fields["frmPrincipal:btnConsultarSinRe"] = "frmPrincipal:btnConsultarSinRe"
+            val response = send(http, "POST", form.action, fields, form.action.toString(), mapOf(
+                "Faces-Request" to "partial/ajax",
+                "X-Requested-With" to "XMLHttpRequest",
+            ))
+            requireNoCaptcha(response.body())
+            val html = partialUpdate(response.body(), "frmPrincipal:tablaCompRecibidos")
+                ?: partialUpdate(response.body(), "frmPrincipal:panelListaComprobantes")
+                ?: throw SriPortalException("SRI_JSF_SESSION_EXPIRED", "La sesión JSF expiró durante la consulta. Vuelve a intentar.")
+            val table = Jsoup.parse(html).select("table tbody tr")
+            table.forEach { tr ->
+                val cells = tr.select("td").map { it.text().replace(Regex("\\s+"), " ").trim() }
+                if (cells.size > 3) {
+                    val key = cells[3].trim()
+                    if (key.matches(Regex("[0-9]{49}"))) {
+                        val counter = cells[1].trim()
+                        val id = counter.takeWhile { it.isDigit() }
+                        val name = counter.drop(id.length).trim()
+                        val issueDate = runCatching { LocalDate.parse(key.substring(0, 8), DateTimeFormatter.ofPattern("ddMMyyyy")) }.getOrNull()
+                        if (issueDate != null && !issueDate.isBefore(dateFrom) && !issueDate.isAfter(dateTo)) {
+                            all += SriReceivedRow(key, id, name, key.substring(0, 8))
+                        }
+                    }
+                }
+            }
+            val newState = Regex("<update id=\"javax\\.faces\\.ViewState\">\\s*<!\\[CDATA\\[(.*?)]]>", setOf(RegexOption.DOT_MATCHES_ALL))
+                .find(response.body())?.groupValues?.getOrNull(1)
+            if (newState != null) form = form.copy(fields = form.fields + ("javax.faces.ViewState" to newState))
+            month = month.plusMonths(1)
+        }
+        return all
+    }
+
+    private data class JsfForm(val action: URI, val fields: Map<String, String>)
+    private fun parseJsfForm(html: String, pageUri: URI): JsfForm {
+        val doc = Jsoup.parse(html, pageUri.toString())
+        val form = doc.selectFirst("form#frmPrincipal,form[name=frmPrincipal]")
+            ?: throw SriPortalException("SRI_JSF_FORM_MISSING", "No se encontró frmPrincipal; el SRI pudo cambiar su portal o expirar la sesión.")
+        val action = form.absUrl("action").takeIf { it.isNotBlank() }?.let(URI::create) ?: pageUri
+        ensureSriUri(action)
+        val fields = linkedMapOf<String, String>()
+        form.select("input[name]").forEach { input ->
+            val type = input.attr("type").lowercase()
+            if (type !in setOf("submit", "button", "reset", "image") &&
+                (type !in setOf("checkbox", "radio") || input.hasAttr("checked"))) {
+                fields[input.attr("name")] = input.attr("value")
+            }
+        }
+        form.select("select[name]").forEach { select ->
+            val option = select.selectFirst("option[selected]") ?: select.selectFirst("option")
+            fields[select.attr("name")] = option?.attr("value").orEmpty()
+        }
+        if (fields["javax.faces.ViewState"].isNullOrBlank()) throw SriPortalException("SRI_JSF_VIEWSTATE_MISSING", "El portal SRI no devolvió javax.faces.ViewState.")
+        return JsfForm(action, fields)
+    }
+
+    private fun securityForm(html: String, pageUri: URI): Pair<URI, Map<String, String>>? {
+        if (!html.contains("j_security_check")) return null
+        val doc = Jsoup.parse(html, pageUri.toString())
+        val form = doc.selectFirst("form[action*=j_security_check]") ?: return null
+        val action = form.absUrl("action").takeIf { it.isNotBlank() }?.let(URI::create) ?: return null
+        ensureSriUri(action)
+        return action to form.select("input[name]").associate { it.attr("name") to it.attr("value") }
+    }
+
+    private fun partialUpdate(xml: String, id: String): String? {
+        val escaped = Regex.escape(id)
+        val match = Regex("<update id=\"$escaped\">\\s*<!\\[CDATA\\[(.*?)]]>\\s*</update>", setOf(RegexOption.DOT_MATCHES_ALL)).find(xml)
+        return match?.groupValues?.getOrNull(1)
+    }
+
+    private fun send(
+        http: HttpClient, method: String, uri: URI, fields: Map<String, String> = emptyMap(),
+        referer: String? = null, headers: Map<String, String> = emptyMap(),
+    ): HttpResponse<String> {
+        if (method == "GET") {
+            var current = uri
+            var currentReferer = referer
+            repeat(15) {
+                val response = sendOnce(http, "GET", current, emptyMap(), currentReferer, headers)
+                val location = response.headers().firstValue("location").orElse(null)
+                if (response.statusCode() in setOf(301, 302, 303, 307, 308) && location != null) {
+                    currentReferer = current.toString()
+                    current = current.resolve(location)
+                    ensureSriUri(current)
+                } else return response
+            }
+            throw SriPortalException("SRI_TOO_MANY_REDIRECTS", "El portal SRI excedió el límite de redirecciones.")
+        }
+        return sendOnce(http, method, uri, fields, referer, headers)
+    }
+
+    private fun sendOnce(
+        http: HttpClient, method: String, uri: URI, fields: Map<String, String>,
+        referer: String?, headers: Map<String, String>,
+    ): HttpResponse<String> {
+        ensureSriUri(uri)
+        val builder = HttpRequest.newBuilder(uri).timeout(Duration.ofMillis(cfg.timeoutMs))
+            .header("User-Agent", cfg.userAgent)
+            .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+            .header("Accept-Language", "es-EC,es;q=0.9")
+            .header("Connection", "close")
+        if (referer != null) builder.header("Referer", referer)
+        headers.forEach { (k, v) -> builder.header(k, v) }
+        if (method == "POST") {
+            builder.header("Content-Type", "application/x-www-form-urlencoded")
+            builder.POST(HttpRequest.BodyPublishers.ofString(form(fields), StandardCharsets.UTF_8))
+        } else builder.GET()
+        return try { http.send(builder.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8)) }
+        catch (e: Exception) { throw SriPortalException("SRI_NETWORK_ERROR", "No fue posible comunicarse con el portal SRI (${e.javaClass.simpleName}).") }
+    }
+
+    private fun requireNoCaptcha(content: String) {
+        val lower = content.lowercase()
+        if (lower.contains("g-recaptcha") || lower.contains("recaptcha") || lower.contains("captcha")) {
+            throw SriPortalException("SRI_REQUIRES_USER_ACTION", "El SRI solicita una verificación CAPTCHA. La consulta se detuvo para que no se intente evadir ese control.")
+        }
+    }
+
+    private fun ensureSriUri(uri: URI) {
+        val baseHost = URI.create(cfg.baseUrl).host.lowercase()
+        if (uri.scheme != "https" || uri.host?.lowercase() != baseHost) {
+            throw SriPortalException("SRI_REDIRECT_BLOCKED", "El portal SRI intentó navegar a un host no permitido.")
+        }
+    }
+    private fun validateSriHost(uri: URI) {
+        require(uri.scheme == "https" && uri.host.equals("srienlinea.sri.gob.ec", true)) { "SRI portal base URL debe ser srienlinea.sri.gob.ec por HTTPS" }
+    }
+    private fun form(fields: Map<String, String>) = fields.entries.joinToString("&") {
+        "${enc(it.key)}=${enc(it.value)}"
+    }
+    private fun enc(s: String) = URLEncoder.encode(s, StandardCharsets.UTF_8)
+    private fun md5(s: String) = MessageDigest.getInstance("MD5").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
+    private fun sha512(s: String) = MessageDigest.getInstance("SHA-512").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
+}
