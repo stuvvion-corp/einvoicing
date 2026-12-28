@@ -81,6 +81,10 @@ class SriReceivedSyncService(
     /** Claim atómico; varias instancias usan SKIP LOCKED y no ejecutan el mismo sync. */
     suspend fun claimNext(): UUID? = tx.executeAndAwait {
         db.sql(
+            "UPDATE einvoicing.sri_received_sync SET status='PENDING',started_at=NULL " +
+                "WHERE status IN ('AUTHENTICATING','EXTRACTING','DOWNLOADING','PROCESSING') AND updated_at < now() - interval '10 minutes'"
+        ).fetch().rowsUpdated().awaitSingle()
+        db.sql(
             "UPDATE einvoicing.sri_received_sync SET status='AUTHENTICATING',started_at=now(),updated_at=now() " +
                 "WHERE id=(SELECT id FROM einvoicing.sri_received_sync WHERE status='PENDING' ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING id"
         ).map { r -> r.get("id", UUID::class.java)!! }.one().awaitSingleOrNull()
@@ -106,7 +110,7 @@ class SriReceivedSyncService(
                 val additional = material.additionalId.toString(Charsets.UTF_8)
                 val password = material.password.toString(Charsets.UTF_8)
                 portal.authenticateAndFetch(issuer.ruc, additional, password,
-                    java.time.YearMonth.from(job.from), java.time.YearMonth.from(job.to))
+                    job.from, job.to)
             } finally {
                 material.additionalId.fill(0)
                 material.password.fill(0)
@@ -115,6 +119,7 @@ class SriReceivedSyncService(
             update(job.id, "EXTRACTING", total = rows.size)
             val environment = if (issuer.environment == 1) SriEnvironment.TEST else SriEnvironment.PRODUCTION
             for (row in rows) {
+                update(job.id, "DOWNLOADING", total = rows.size, imported = imported, duplicates = duplicates)
                 val key = runCatching { AccessKey.parse(row.accessKey) }.getOrNull()
                 if (key == null) { partial = true; continue }
                 when (val auth = sri.authorize(environment, key)) {
