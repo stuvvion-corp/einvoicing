@@ -17,10 +17,10 @@ import org.stuvvion.einvoicing.document.application.port.output.SriAuthorization
 import org.stuvvion.einvoicing.document.application.port.output.SriGateway
 import org.stuvvion.einvoicing.document.domain.model.AccessKey
 import org.stuvvion.einvoicing.document.domain.model.SriEnvironment
-import org.stuvvion.einvoicing.document.adapter.output.xml.SecureXml
-import org.stuvvion.einvoicing.sri.received.adapter.output.SriPortalClient
 import org.stuvvion.einvoicing.sri.received.application.SriCredentialsRequiredException
-import org.stuvvion.einvoicing.sri.received.adapter.output.SriPortalException
+import org.stuvvion.einvoicing.sri.received.application.port.output.SriPortalException
+import org.stuvvion.einvoicing.sri.received.application.port.output.SriReceivedPortal
+import org.stuvvion.einvoicing.sri.received.application.port.output.SriReceivedRow
 import org.stuvvion.einvoicing.shared.ConflictException
 import org.stuvvion.einvoicing.shared.NotFoundException
 import java.math.BigDecimal
@@ -30,6 +30,11 @@ import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.UUID
+import java.io.ByteArrayInputStream
+import java.io.StringReader
+import javax.xml.XMLConstants
+import javax.xml.parsers.DocumentBuilderFactory
+import org.xml.sax.InputSource
 
 data class SriSyncRequest(val issuerId: UUID, val dateFrom: LocalDate, val dateTo: LocalDate)
 data class SriSyncCreated(val id: UUID, val status: String)
@@ -51,7 +56,7 @@ class SriReceivedSyncService(
     private val db: DatabaseClient,
     private val tx: TransactionalOperator,
     private val credentials: SriReceivedCredentialService,
-    private val portal: SriPortalClient,
+    private val portal: SriReceivedPortal,
     private val sri: SriGateway,
 ) {
     suspend fun request(org: UUID, actor: String, body: SriSyncRequest): SriSyncCreated {
@@ -135,7 +140,7 @@ class SriReceivedSyncService(
             credentials.markAuthentication(job.organizationId, job.issuerId, true)
             update(job.id, "EXTRACTING", total = rows.size)
             val environment = if (issuer.environment == 1) SriEnvironment.TEST else SriEnvironment.PRODUCTION
-            val pendingRows = mutableListOf<org.stuvvion.einvoicing.sri.received.adapter.output.SriReceivedRow>()
+            val pendingRows = mutableListOf<SriReceivedRow>()
             for (row in rows) {
                 update(job.id, "DOWNLOADING", total = rows.size, imported = imported, duplicates = duplicates)
                 val key = runCatching { AccessKey.parse(row.accessKey) }.getOrNull()
@@ -154,7 +159,7 @@ class SriReceivedSyncService(
             }
             // Segundo pase: el SRI puede tardar en indexar una autorización. Se vuelve a consultar
             // lo pendiente después de terminar el primer lote, sin detener el resto de documentos.
-            val unresolvedRows = mutableListOf<org.stuvvion.einvoicing.sri.received.adapter.output.SriReceivedRow>()
+            val unresolvedRows = mutableListOf<SriReceivedRow>()
             for (row in pendingRows) {
                 update(job.id, "DOWNLOADING", total = rows.size, imported = imported, duplicates = duplicates)
                 val key = runCatching { AccessKey.parse(row.accessKey) }.getOrNull()
@@ -228,15 +233,30 @@ class SriReceivedSyncService(
         return count == 1L
     }
 
+    /** Parser XML endurecido contra XXE; pertenece a aplicación y no depende del adaptador XML. */
+    private fun parseSecureXml(bytes: ByteArray): org.w3c.dom.Document {
+        val factory = DocumentBuilderFactory.newInstance()
+        factory.isNamespaceAware = true
+        factory.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true)
+        factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+        factory.setFeature("http://xml.org/sax/features/external-general-entities", false)
+        factory.setFeature("http://xml.org/sax/features/external-parameter-entities", false)
+        factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "")
+        factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "")
+        val builder = factory.newDocumentBuilder()
+        builder.setEntityResolver { _, _ -> InputSource(StringReader("")) }
+        return builder.parse(ByteArrayInputStream(bytes))
+    }
+
     /** El adaptador SOAP devuelve el sobre <autorizacion>; la tabla conserva el XML firmado original. */
     private fun extractSignedXml(authorizationXml: ByteArray): ByteArray = try {
-        val envelope = SecureXml.parse(authorizationXml)
+        val envelope = parseSecureXml(authorizationXml)
         val embedded = envelope.getElementsByTagNameNS("*", "comprobante").item(0)?.textContent?.trim()
         if (embedded.isNullOrBlank()) authorizationXml else embedded.toByteArray(Charsets.UTF_8)
     } catch (_: Exception) { authorizationXml }
 
     private fun parseDocumentXml(signedXml: ByteArray, accessKey: String): ReceivedXmlData? = try {
-        val document = SecureXml.parse(signedXml)
+        val document = parseSecureXml(signedXml)
         fun first(name: String): org.w3c.dom.Element? =
             document.getElementsByTagName(name).item(0) as? org.w3c.dom.Element
                 ?: document.getElementsByTagNameNS("*", name).item(0) as? org.w3c.dom.Element
