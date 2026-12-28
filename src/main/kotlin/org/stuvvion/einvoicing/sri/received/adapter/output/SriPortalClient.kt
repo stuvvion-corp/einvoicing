@@ -332,9 +332,15 @@ class SriPortalClient(private val props: EinvoicingProperties) {
         val bytes = download.body().toByteArray(StandardCharsets.UTF_8)
         return try {
             val doc = Jsoup.parse(String(bytes, StandardCharsets.UTF_8), "", org.jsoup.parser.Parser.xmlParser())
-            val comprobante = doc.selectFirst("autorizacion > comprobante")?.text()
-            if (!comprobante.isNullOrBlank()) comprobante.toByteArray(StandardCharsets.UTF_8)
-            else bytes
+            val envelope = doc.selectFirst("autorizacion")
+            val comprobante = envelope?.selectFirst("comprobante")
+            if (comprobante != null) {
+                if (envelope.selectFirst("estado")?.text()?.trim() != "AUTORIZADO") return null
+                val signed = comprobante.text()
+                if (signed.isBlank()) null else signed.toByteArray(StandardCharsets.UTF_8)
+            } else {
+                bytes
+            }
         } catch (_: Exception) { bytes }
     }
 
