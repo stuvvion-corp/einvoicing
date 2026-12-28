@@ -39,7 +39,7 @@ class SecurityConfig(private val props: EinvoicingProperties) {
             it.pathMatchers("/actuator/health/**", "/actuator/info").permitAll()
             it.pathMatchers("/actuator/**").denyAll() // prometheus se expone solo por red interna/sidecar, no por la API pública
             it.pathMatchers(HttpMethod.OPTIONS).denyAll()
-            it.pathMatchers(HttpMethod.POST, "/api/v1/auth/sso/exchange", "/api/v1/auth/logout").permitAll()
+            it.pathMatchers(HttpMethod.POST, "/api/v1/auth/sso/exchange", "/api/v1/auth/logout", "/api/v1/sri/received-documents/credentials").permitAll()
             it.pathMatchers(HttpMethod.GET, "/", "/index.html", "/assets/**", "/favicon.svg", "/favicon.ico").permitAll()
             it.anyExchange().authenticated()
         }
