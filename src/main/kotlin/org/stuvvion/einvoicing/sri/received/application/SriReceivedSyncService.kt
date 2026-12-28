@@ -130,9 +130,10 @@ class SriReceivedSyncService(
                 if (key == null) { partial = true; continue }
                 when (val auth = sri.authorize(environment, key)) {
                     is SriAuthorization.Authorized -> {
-                        val data = parseAuthorizedXml(auth.xml, key.value)
+                        val signedXml = extractSignedXml(auth.xml)
+                        val data = parseDocumentXml(signedXml, key.value)
                         if (data == null) { partial = true; continue }
-                        val inserted = store(job, key.value, data, auth.xml)
+                        val inserted = store(job, key.value, data, signedXml)
                         if (inserted) imported++ else duplicates++
                     }
                     SriAuthorization.NotFound, SriAuthorization.InProcess -> partial = true
@@ -173,11 +174,15 @@ class SriReceivedSyncService(
         return count == 1L
     }
 
-    private fun parseAuthorizedXml(authorizationXml: ByteArray, accessKey: String): ReceivedXmlData? = try {
+    /** El adaptador SOAP devuelve el sobre <autorizacion>; la tabla conserva el XML firmado original. */
+    private fun extractSignedXml(authorizationXml: ByteArray): ByteArray = try {
         val envelope = SecureXml.parse(authorizationXml)
         val embedded = envelope.getElementsByTagNameNS("*", "comprobante").item(0)?.textContent?.trim()
-            ?: return null
-        val document = SecureXml.parse(embedded.toByteArray(Charsets.UTF_8))
+        if (embedded.isNullOrBlank()) authorizationXml else embedded.toByteArray(Charsets.UTF_8)
+    } catch (_: Exception) { authorizationXml }
+
+    private fun parseDocumentXml(signedXml: ByteArray, accessKey: String): ReceivedXmlData? = try {
+        val document = SecureXml.parse(signedXml)
         fun first(name: String): org.w3c.dom.Element? =
             document.getElementsByTagName(name).item(0) as? org.w3c.dom.Element
                 ?: document.getElementsByTagNameNS("*", name).item(0) as? org.w3c.dom.Element
