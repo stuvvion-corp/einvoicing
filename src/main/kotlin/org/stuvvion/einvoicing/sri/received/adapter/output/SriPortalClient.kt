@@ -1,13 +1,10 @@
 package org.stuvvion.einvoicing.sri.received.adapter.output
 
 import org.jsoup.Jsoup
-import org.jsoup.parser.Parser
 import org.springframework.stereotype.Component
 import org.stuvvion.einvoicing.config.EinvoicingProperties
 import java.net.CookieManager
 import java.net.CookiePolicy
-import java.net.HttpCookie
-import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URLEncoder
 import java.net.http.HttpClient
@@ -16,7 +13,9 @@ import java.net.http.HttpResponse
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.time.Duration
+import java.time.LocalDate
 import java.time.YearMonth
+import java.time.format.DateTimeFormatter
 import java.util.UUID
 
 data class SriReceivedRow(
@@ -36,7 +35,9 @@ class SriPortalException(val code: String, message: String) : RuntimeException(m
 class SriPortalClient(private val props: EinvoicingProperties) {
     private val cfg = props.sri.portal
 
-    fun authenticateAndFetch(ruc: String, additionalId: String, password: String, from: YearMonth, to: YearMonth): List<SriReceivedRow> {
+    fun authenticateAndFetch(ruc: String, additionalId: String, password: String, dateFrom: LocalDate, dateTo: LocalDate): List<SriReceivedRow> {
+        val from = YearMonth.from(dateFrom)
+        val to = YearMonth.from(dateTo)
         require(ruc.matches(Regex("[0-9]{13}"))) { "RUC inválido" }
         require(from <= to) { "rango de fechas inválido" }
         require(from.plusMonths(59) >= to) { "el rango máximo permitido es 60 meses" }
@@ -53,7 +54,7 @@ class SriPortalClient(private val props: EinvoicingProperties) {
         validateSriHost(base)
         val token = login(http, base, ruc, additionalId, password)
         if (token.isBlank()) throw SriPortalException("SRI_AUTH_FAILED", "Keycloak no devolvió token de sesión.")
-        val rows = fetchReceived(http, base, ruc, from, to)
+        val rows = fetchReceived(http, base, ruc, dateFrom, dateTo)
         return rows.distinctBy { it.accessKey }
     }
 
@@ -115,11 +116,13 @@ class SriPortalClient(private val props: EinvoicingProperties) {
         return accessToken
     }
 
-    private fun fetchReceived(http: HttpClient, base: URI, ruc: String, from: YearMonth, to: YearMonth): List<SriReceivedRow> {
+    private fun fetchReceived(http: HttpClient, base: URI, ruc: String, dateFrom: LocalDate, dateTo: LocalDate): List<SriReceivedRow> {
+        val from = YearMonth.from(dateFrom)
+        val to = YearMonth.from(dateTo)
         var page = send(http, "GET", base.resolve(cfg.menuPath))
         var finalUri = page.uri()
-        repeat(5) {
-            val security = securityForm(page.body(), finalUri) ?: return@repeat
+        for (hop in 0 until 5) {
+            val security = securityForm(page.body(), finalUri) ?: break
             val response = send(http, "POST", security.first, security.second, finalUri.toString())
             val location = response.headers().firstValue("location").orElse(null)
             if (location != null) {
@@ -164,7 +167,10 @@ class SriPortalClient(private val props: EinvoicingProperties) {
                         val counter = cells[1].trim()
                         val id = counter.takeWhile { it.isDigit() }
                         val name = counter.drop(id.length).trim()
-                        all += SriReceivedRow(key, id, name, key.substring(0, 8))
+                        val issueDate = runCatching { LocalDate.parse(key.substring(0, 8), DateTimeFormatter.ofPattern("ddMMyyyy")) }.getOrNull()
+                        if (issueDate != null && !issueDate.isBefore(dateFrom) && !issueDate.isAfter(dateTo)) {
+                            all += SriReceivedRow(key, id, name, key.substring(0, 8))
+                        }
                     }
                 }
             }
