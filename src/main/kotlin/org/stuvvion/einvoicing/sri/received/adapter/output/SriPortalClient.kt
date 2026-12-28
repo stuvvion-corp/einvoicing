@@ -162,7 +162,7 @@ class SriPortalClient(private val props: EinvoicingProperties) : SriReceivedPort
             }
             month = month.plusMonths(1)
         }
-        return SriReceivedFetchResult(all, incompleteMonths, SriPortalSession(http, base))
+        return SriReceivedFetchResult(all, incompleteMonths, SriPortalSessionImpl(http, base))
     }
 
     private fun openReceivedSearchForm(http: HttpClient, base: URI): JsfForm {
