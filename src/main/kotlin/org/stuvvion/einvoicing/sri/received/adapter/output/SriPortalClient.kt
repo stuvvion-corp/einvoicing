@@ -271,17 +271,17 @@ class SriPortalClient(private val props: EinvoicingProperties) : SriReceivedPort
         var finalUri = page.uri()
         for (hop in 0 until 5) {
             val security = securityForm(page.body(), finalUri) ?: break
-            val response = send(session.http, "POST", security.first, security.second, finalUri.toString())
+            val response = send(portalSession.http, "POST", security.first, security.second, finalUri.toString())
             val location = response.headers().firstValue("location").orElse(null)
             if (location != null) {
-                page = send(session.http, "GET", finalUri.resolve(location))
+                page = send(portalSession.http, "GET", finalUri.resolve(location))
                 finalUri = page.uri()
             } else {
                 page = response
                 finalUri = security.first
             }
         }
-        page = send(session.http, "GET", session.base.resolve(cfg.receivedPath), menuContext)
+        page = send(portalSession.http, "GET", portalSession.base.resolve(cfg.receivedPath), menuContext)
         requireNoCaptcha(page.body())
         if (page.statusCode() !in 200..399) return null
         val form = parseJsfForm(page.body(), page.uri())
@@ -301,7 +301,7 @@ class SriPortalClient(private val props: EinvoicingProperties) : SriReceivedPort
             put("javax.faces.partial.render", "frmPrincipal:panelListaComprobantes frmPrincipal:tablaCompRecibidos")
             put("frmPrincipal:btnConsultarSinRe", "frmPrincipal:btnConsultarSinRe")
         }
-        val search = send(session.http, "POST", form.action, searchFields, form.action.toString(), mapOf(
+        val search = send(portalSession.http, "POST", form.action, searchFields, form.action.toString(), mapOf(
             "Faces-Request" to "partial/ajax", "X-Requested-With" to "XMLHttpRequest"
         ))
         requireNoCaptcha(search.body())
@@ -321,7 +321,7 @@ class SriPortalClient(private val props: EinvoicingProperties) : SriReceivedPort
             val linkId = "frmPrincipal:tablaCompRecibidos:${rowIndex}:lnkXml"
             put(linkId, linkId)
         }
-        val download = send(session.http, "POST", form.action, downloadFields, form.action.toString())
+        val download = send(portalSession.http, "POST", form.action, downloadFields, form.action.toString())
         if (download.statusCode() !in 200..299) return null
         val contentType = download.headers().firstValue("content-type").orElse("").lowercase()
         if (!contentType.contains("xml")) return null
