@@ -75,14 +75,14 @@ class SriReceivedCredentialService(
                     .one().awaitSingleOrNull() ?: throw ConflictException("la solicitud de la extensión expiró; vuelve a consultar")
                 val consumed = db.sql(
                     "UPDATE einvoicing.sri_credential_challenge SET consumed_at=:now WHERE id=:id AND consumed_at IS NULL AND expires_at>:now"
-                ).bind("now", now.atOffset(ZoneOffset.UTC)).bind("id", c[0] as UUID).fetch().rowsUpdated().awaitSingle()
+                ).bind("now", now.atOffset(ZoneOffset.UTC)).bind("id", c.id).fetch().rowsUpdated().awaitSingle()
                 if (consumed != 1L) throw ConflictException("la solicitud de la extensión ya fue utilizada")
-                val sealedAdditional = vault.seal(additionalBytes, c[1] as UUID, c[2] as UUID)
-                val sealedPassword = vault.seal(passwordBytes, c[1] as UUID, c[2] as UUID)
+                val sealedAdditional = vault.seal(additionalBytes, c.organizationId, c.issuerId)
+                val sealedPassword = vault.seal(passwordBytes, c.organizationId, c.issuerId)
                 val existing = db.sql(
                     "SELECT id,credential_version,sealed_additional_id,sealed_password FROM einvoicing.sri_credential " +
                         "WHERE organization_id=:org AND issuer_id=:issuer"
-                ).bind("org", c[1] as UUID).bind("issuer", c[2] as UUID)
+                ).bind("org", c.organizationId).bind("issuer", c.issuerId)
                     .map { r -> ExistingCredential(r.get("id", UUID::class.java)!!, r.get("credential_version", Number::class.java)!!.toLong(),
                         r.get("sealed_additional_id", ByteArray::class.java)!!, r.get("sealed_password", ByteArray::class.java)!!) }
                     .one().awaitSingleOrNull()
@@ -90,12 +90,12 @@ class SriReceivedCredentialService(
                     db.sql(
                         "INSERT INTO einvoicing.sri_credential (id,organization_id,issuer_id,sealed_additional_id,sealed_password,status,updated_by) " +
                             "VALUES (:id,:org,:issuer,:additional,:password,'PENDING',:actor)"
-                    ).bind("id", UUID.randomUUID()).bind("org", c[1] as UUID).bind("issuer", c[2] as UUID)
-                        .bind("additional", sealedAdditional).bind("password", sealedPassword).bind("actor", c[3] as String)
+                    ).bind("id", UUID.randomUUID()).bind("org", c.organizationId).bind("issuer", c.issuerId)
+                        .bind("additional", sealedAdditional).bind("password", sealedPassword).bind("actor", c.actorId)
                         .fetch().rowsUpdated().awaitSingle()
                 } else {
-                    val oldAdditional = vault.open(existing[2] as ByteArray, c[1] as UUID, c[2] as UUID)
-                    val oldPassword = vault.open(existing[3] as ByteArray, c[1] as UUID, c[2] as UUID)
+                    val oldAdditional = vault.open(existing.sealedAdditional, c.organizationId, c.issuerId)
+                    val oldPassword = vault.open(existing.sealedPassword, c.organizationId, c.issuerId)
                     val changed = !MessageDigest.isEqual(oldAdditional, additionalBytes) || !MessageDigest.isEqual(oldPassword, passwordBytes)
                     oldAdditional.fill(0); oldPassword.fill(0)
                     if (changed) {
@@ -104,12 +104,12 @@ class SriReceivedCredentialService(
                                 "status='PENDING',credential_version=:version,last_error_code=NULL,updated_by=:actor,updated_at=:now " +
                                 "WHERE id=:id"
                         ).bind("additional", sealedAdditional).bind("password", sealedPassword)
-                            .bind("version", (existing[1] as Long) + 1).bind("actor", c[3] as String)
-                            .bind("now", now.atOffset(ZoneOffset.UTC)).bind("id", existing[0] as UUID)
+                            .bind("version", (existing.version) + 1).bind("actor", c.actorId)
+                            .bind("now", now.atOffset(ZoneOffset.UTC)).bind("id", existing.id)
                             .fetch().rowsUpdated().awaitSingle()
                     } else {
                         db.sql("UPDATE einvoicing.sri_credential SET status='PENDING',last_error_code=NULL,updated_at=:now WHERE id=:id")
-                            .bind("now", now.atOffset(ZoneOffset.UTC)).bind("id", existing[0] as UUID)
+                            .bind("now", now.atOffset(ZoneOffset.UTC)).bind("id", existing.id)
                             .fetch().rowsUpdated().awaitSingle()
                     }
                 }
