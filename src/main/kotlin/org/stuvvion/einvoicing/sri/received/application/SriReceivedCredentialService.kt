@@ -106,7 +106,7 @@ class SriReceivedCredentialService(
                             .bind("now", now.atOffset(ZoneOffset.UTC)).bind("id", existing[0] as UUID)
                             .fetch().rowsUpdated().awaitSingle()
                     } else {
-                        db.sql("UPDATE einvoicing.sri_credential SET updated_at=:now WHERE id=:id")
+                        db.sql("UPDATE einvoicing.sri_credential SET status='PENDING',last_error_code=NULL,updated_at=:now WHERE id=:id")
                             .bind("now", now.atOffset(ZoneOffset.UTC)).bind("id", existing[0] as UUID)
                             .fetch().rowsUpdated().awaitSingle()
                     }
@@ -143,6 +143,14 @@ class SriReceivedCredentialService(
         spec = if (valid) spec.bind("authenticated", now) else spec.bindNull("authenticated", OffsetDateTime::class.java)
         spec = if (errorCode == null) spec.bindNull("error", String::class.java) else spec.bind("error", errorCode.take(64))
         spec.fetch().rowsUpdated().awaitSingle()
+    }
+
+    suspend fun markRequiresUserAction(org: UUID, issuerId: UUID, errorCode: String) {
+        db.sql(
+            "UPDATE einvoicing.sri_credential SET status='REQUIRES_USER_ACTION',last_error_code=:error,updated_at=:now " +
+                "WHERE organization_id=:org AND issuer_id=:issuer"
+        ).bind("error", errorCode.take(64)).bind("now", Instant.now(clock).atOffset(ZoneOffset.UTC))
+            .bind("org", org).bind("issuer", issuerId).fetch().rowsUpdated().awaitSingle()
     }
 
     suspend fun status(org: UUID, issuerId: UUID): SriStoredCredentialStatus? =
