@@ -135,13 +135,14 @@ class SriReceivedCredentialService(
 
     suspend fun markAuthentication(org: UUID, issuerId: UUID, valid: Boolean, errorCode: String? = null) {
         val now = Instant.now(clock).atOffset(ZoneOffset.UTC)
-        db.sql(
+        var spec = db.sql(
             "UPDATE einvoicing.sri_credential SET status=:status,last_authenticated_at=:authenticated," +
                 "last_error_code=:error,updated_at=:now WHERE organization_id=:org AND issuer_id=:issuer"
         ).bind("status", if (valid) "VALID" else "INVALID")
-            .bind("authenticated", if (valid) now else null)
-            .bind("error", errorCode?.take(64))
-            .bind("now", now).bind("org", org).bind("issuer", issuerId).fetch().rowsUpdated().awaitSingle()
+            .bind("now", now).bind("org", org).bind("issuer", issuerId)
+        spec = if (valid) spec.bind("authenticated", now) else spec.bindNull("authenticated", OffsetDateTime::class.java)
+        spec = if (errorCode == null) spec.bindNull("error", String::class.java) else spec.bind("error", errorCode.take(64))
+        spec.fetch().rowsUpdated().awaitSingle()
     }
 
     suspend fun status(org: UUID, issuerId: UUID): SriStoredCredentialStatus? =
