@@ -25,7 +25,8 @@ data class SriReceivedRow(
     val issueDateFromKey: String,
 )
 
-data class SriReceivedFetchResult(val rows: List<SriReceivedRow>, val incompleteMonths: Int)
+data class SriPortalSession internal constructor(internal val http: HttpClient, internal val base: URI)
+data class SriReceivedFetchResult(val rows: List<SriReceivedRow>, val incompleteMonths: Int, val session: SriPortalSession)
 
 class SriPortalException(val code: String, message: String) : RuntimeException(message)
 
@@ -204,7 +205,99 @@ class SriPortalClient(private val props: EinvoicingProperties) {
             }
             month = month.plusMonths(1)
         }
-        return SriReceivedFetchResult(all, incompleteMonths)
+        return SriReceivedFetchResult(all, incompleteMonths, SriPortalSession(http, base))
+    }
+
+    /**
+     * Fallback equivalente al downloadXmlFromPortal del Laravel: busca por fecha/tipo,
+     * localiza la fila por clave de acceso y pulsa el comando JSF lnkXml.
+     * Reutiliza exclusivamente la sesión efímera creada para esta sincronización.
+     */
+    fun downloadReceivedXmlFallback(session: SriPortalSession, accessKey: String): ByteArray? {
+        if (!accessKey.matches(Regex("[0-9]{49}"))) return null
+        val date = runCatching {
+            LocalDate.parse(accessKey.substring(0, 8), DateTimeFormatter.ofPattern("ddMMyyyy"))
+        }.getOrNull() ?: return null
+        val docType = when (accessKey.substring(8, 10)) {
+            "01" -> "1"
+            "03" -> "2"
+            "04" -> "3"
+            "05" -> "4"
+            "07" -> "6"
+            else -> return null
+        }
+        val menuContext = mapOf(
+            "contextoMPT" to cfg.menuContextUrl,
+            "pathMPT" to cfg.menuContextPath,
+            "actualMPT" to "Comprobantes electrónicos recibidos ",
+            "linkMPT" to "${cfg.receivedPath}?",
+            "esFavorito" to cfg.menuFavorite,
+        )
+        var page = send(session.http, "GET", session.base.resolve(cfg.issuedPath), menuContext)
+        var finalUri = page.uri()
+        for (hop in 0 until 5) {
+            val security = securityForm(page.body(), finalUri) ?: break
+            val response = send(session.http, "POST", security.first, security.second, finalUri.toString())
+            val location = response.headers().firstValue("location").orElse(null)
+            if (location != null) {
+                page = send(session.http, "GET", finalUri.resolve(location))
+                finalUri = page.uri()
+            } else {
+                page = response
+                finalUri = security.first
+            }
+        }
+        page = send(session.http, "GET", session.base.resolve(cfg.receivedPath), menuContext)
+        requireNoCaptcha(page.body())
+        if (page.statusCode() !in 200..399) return null
+        val form = parseJsfForm(page.body(), page.uri())
+        val baseFields = mapOf(
+            "frmPrincipal:opciones" to "ruc",
+            "frmPrincipal:ano" to date.year.toString(),
+            "frmPrincipal:mes" to date.monthValue.toString(),
+            "frmPrincipal:dia" to date.dayOfMonth.toString(),
+            "frmPrincipal:cmbTipoComprobante" to docType,
+        )
+        val searchFields = form.fields.toMutableMap().apply {
+            putAll(baseFields)
+            remove("frmPrincipal:txtParametro")
+            put("javax.faces.partial.ajax", "true")
+            put("javax.faces.source", "frmPrincipal:btnConsultarSinRe")
+            put("javax.faces.partial.execute", "@all")
+            put("javax.faces.partial.render", "frmPrincipal:panelListaComprobantes frmPrincipal:tablaCompRecibidos")
+            put("frmPrincipal:btnConsultarSinRe", "frmPrincipal:btnConsultarSinRe")
+        }
+        val search = send(session.http, "POST", form.action, searchFields, form.action.toString(), mapOf(
+            "Faces-Request" to "partial/ajax", "X-Requested-With" to "XMLHttpRequest"
+        ))
+        requireNoCaptcha(search.body())
+        if (search.statusCode() !in 200..299 || !search.body().contains("<partial-response")) return null
+        val html = partialUpdate(search.body(), "frmPrincipal:tablaCompRecibidos") ?: return null
+        val rows = Jsoup.parse(html).select("table tbody tr")
+        val rowIndex = rows.indexOfFirst { tr ->
+            tr.select("td").getOrNull(3)?.text()?.trim() == accessKey
+        }
+        if (rowIndex < 0) return null
+        val viewState = Regex("<update id=\"javax\\.faces\\.ViewState\">\\s*<!\\[CDATA\\[(.*?)]]>", setOf(RegexOption.DOT_MATCHES_ALL))
+            .find(search.body())?.groupValues?.getOrNull(1) ?: return null
+        val downloadFields = form.fields.toMutableMap().apply {
+            putAll(baseFields)
+            remove("frmPrincipal:txtParametro")
+            put("javax.faces.ViewState", viewState)
+            val linkId = "frmPrincipal:tablaCompRecibidos:${rowIndex}:lnkXml"
+            put(linkId, linkId)
+        }
+        val download = send(session.http, "POST", form.action, downloadFields, form.action.toString())
+        if (download.statusCode() !in 200..299) return null
+        val contentType = download.headers().firstValue("content-type").orElse("").lowercase()
+        if (!contentType.contains("xml")) return null
+        val bytes = download.body().toByteArray(StandardCharsets.UTF_8)
+        return try {
+            val doc = Jsoup.parse(String(bytes, StandardCharsets.UTF_8), "", org.jsoup.parser.Parser.xmlParser())
+            val comprobante = doc.selectFirst("autorizacion > comprobante")?.text()
+            if (!comprobante.isNullOrBlank()) comprobante.toByteArray(StandardCharsets.UTF_8)
+            else bytes
+        } catch (_: Exception) { bytes }
     }
 
     private data class JsfForm(val action: URI, val fields: Map<String, String>)
