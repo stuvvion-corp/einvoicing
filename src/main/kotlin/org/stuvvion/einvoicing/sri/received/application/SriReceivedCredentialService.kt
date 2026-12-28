@@ -1,0 +1,132 @@
+package org.stuvvion.einvoicing.sri.received.application
+
+import kotlinx.coroutines.reactor.awaitSingle
+import kotlinx.coroutines.reactor.awaitSingleOrNull
+import org.springframework.r2dbc.core.DatabaseClient
+import org.springframework.r2dbc.core.awaitRowsUpdated
+import org.springframework.stereotype.Service
+import org.springframework.transaction.reactive.TransactionalOperator
+import org.springframework.transaction.reactive.executeAndAwait
+import org.stuvvion.einvoicing.document.adapter.output.vault.CertificateVault
+import org.stuvvion.einvoicing.shared.ConflictException
+import org.stuvvion.einvoicing.shared.NotFoundException
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.time.Clock
+import java.time.Duration
+import java.time.Instant
+import java.time.OffsetDateTime
+import java.time.ZoneOffset
+import java.util.Base64
+import java.util.UUID
+
+data class SriStoredCredentialStatus(
+    val status: String,
+    val version: Long,
+    val lastAuthenticatedAt: Instant?,
+    val updatedAt: Instant,
+)
+
+@Service
+class SriReceivedCredentialService(
+    private val db: DatabaseClient,
+    private val vault: CertificateVault,
+    private val tx: TransactionalOperator,
+    private val clock: Clock,
+) {
+    private val random = SecureRandom()
+
+    suspend fun createChallenge(org: UUID, issuerId: UUID, actorId: String): Pair<String, Instant> {
+        val ownsIssuer = db.sql("SELECT 1 FROM einvoicing.issuer WHERE organization_id=:o AND id=:i")
+            .bind("o", org).bind("i", issuerId).map { 1 }.one().awaitSingleOrNull()
+        if (ownsIssuer == null) throw NotFoundException("emisor no encontrado")
+        val tokenBytes = ByteArray(32).also(random::nextBytes)
+        val token = Base64.getUrlEncoder().withoutPadding().encodeToString(tokenBytes)
+        tokenBytes.fill(0)
+        val expires = Instant.now(clock).plus(Duration.ofMinutes(3))
+        db.sql(
+            "INSERT INTO einvoicing.sri_credential_challenge (id,token_hash,organization_id,issuer_id,actor_id,expires_at) " +
+                "VALUES (:id,:hash,:org,:issuer,:actor,:expires)"
+        ).bind("id", UUID.randomUUID()).bind("hash", sha256(token)).bind("org", org).bind("issuer", issuerId)
+            .bind("actor", actorId).bind("expires", expires.atOffset(ZoneOffset.UTC)).fetch().rowsUpdated().awaitSingle()
+        return token to expires
+    }
+
+    suspend fun save(challenge: String, additionalId: String, password: String) {
+        if (challenge.length !in 40..100 || additionalId.length > 20 || password.isBlank() || password.length > 256) {
+            throw ConflictException("challenge o credenciales inválidas")
+        }
+        val now = Instant.now(clock)
+        val passwordBytes = password.toByteArray(Charsets.UTF_8)
+        val additionalBytes = additionalId.toByteArray(Charsets.UTF_8)
+        try {
+            tx.executeAndAwait {
+                val c = db.sql(
+                    "SELECT id,organization_id,issuer_id FROM einvoicing.sri_credential_challenge " +
+                        "WHERE token_hash=:hash AND expires_at>:now AND consumed_at IS NULL"
+                ).bind("hash", sha256(challenge)).bind("now", now.atOffset(ZoneOffset.UTC))
+                    .map { r -> Triple(r.get("id", UUID::class.java)!!, r.get("organization_id", UUID::class.java)!!, r.get("issuer_id", UUID::class.java)!!) }
+                    .one().awaitSingleOrNull() ?: throw ConflictException("la solicitud de la extensión expiró; vuelve a consultar")
+                val consumed = db.sql(
+                    "UPDATE einvoicing.sri_credential_challenge SET consumed_at=:now WHERE id=:id AND consumed_at IS NULL AND expires_at>:now"
+                ).bind("now", now.atOffset(ZoneOffset.UTC)).bind("id", c.first).fetch().rowsUpdated().awaitSingle()
+                if (consumed != 1L) throw ConflictException("la solicitud de la extensión ya fue utilizada")
+                val sealedAdditional = vault.seal(additionalBytes, c.second, c.third)
+                val sealedPassword = vault.seal(passwordBytes, c.second, c.third)
+                val existing = db.sql(
+                    "SELECT id,credential_version,sealed_additional_id,sealed_password FROM einvoicing.sri_credential " +
+                        "WHERE organization_id=:org AND issuer_id=:issuer"
+                ).bind("org", c.second).bind("issuer", c.third)
+                    .map { r -> arrayOf(r.get("id", UUID::class.java)!!, r.get("credential_version", Number::class.java)!!.toLong(),
+                        r.get("sealed_additional_id", ByteArray::class.java)!!, r.get("sealed_password", ByteArray::class.java)!!) }
+                    .one().awaitSingleOrNull()
+                if (existing == null) {
+                    db.sql(
+                        "INSERT INTO einvoicing.sri_credential (id,organization_id,issuer_id,sealed_additional_id,sealed_password,status,updated_by) " +
+                            "VALUES (:id,:org,:issuer,:additional,:password,'PENDING',:actor)"
+                    ).bind("id", UUID.randomUUID()).bind("org", c.second).bind("issuer", c.third)
+                        .bind("additional", sealedAdditional).bind("password", sealedPassword).bind("actor", "browser-extension")
+                        .fetch().rowsUpdated().awaitSingle()
+                } else {
+                    val oldAdditional = vault.open(existing[2] as ByteArray, c.second, c.third)
+                    val oldPassword = vault.open(existing[3] as ByteArray, c.second, c.third)
+                    val changed = !MessageDigest.isEqual(oldAdditional, additionalBytes) || !MessageDigest.isEqual(oldPassword, passwordBytes)
+                    oldAdditional.fill(0); oldPassword.fill(0)
+                    if (changed) {
+                        db.sql(
+                            "UPDATE einvoicing.sri_credential SET sealed_additional_id=:additional,sealed_password=:password," +
+                                "status='PENDING',credential_version=:version,last_error_code=NULL,updated_by=:actor,updated_at=:now " +
+                                "WHERE id=:id"
+                        ).bind("additional", sealedAdditional).bind("password", sealedPassword)
+                            .bind("version", (existing[1] as Long) + 1).bind("actor", "browser-extension")
+                            .bind("now", now.atOffset(ZoneOffset.UTC)).bind("id", existing[0] as UUID)
+                            .fetch().rowsUpdated().awaitSingle()
+                    } else {
+                        db.sql("UPDATE einvoicing.sri_credential SET updated_at=:now WHERE id=:id")
+                            .bind("now", now.atOffset(ZoneOffset.UTC)).bind("id", existing[0] as UUID)
+                            .fetch().rowsUpdated().awaitSingle()
+                    }
+                }
+            }
+        } finally {
+            passwordBytes.fill(0)
+            additionalBytes.fill(0)
+        }
+    }
+
+    suspend fun status(org: UUID, issuerId: UUID): SriStoredCredentialStatus? =
+        db.sql(
+            "SELECT status,credential_version,last_authenticated_at,updated_at FROM einvoicing.sri_credential " +
+                "WHERE organization_id=:org AND issuer_id=:issuer"
+        ).bind("org", org).bind("issuer", issuerId).map { r ->
+            SriStoredCredentialStatus(
+                r.get("status", String::class.java)!!.trim(),
+                r.get("credential_version", Number::class.java)!!.toLong(),
+                r.get("last_authenticated_at", OffsetDateTime::class.java)?.toInstant(),
+                r.get("updated_at", OffsetDateTime::class.java)!!.toInstant(),
+            )
+        }.one().awaitSingleOrNull()
+
+    private fun sha256(value: String): String =
+        MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+}
