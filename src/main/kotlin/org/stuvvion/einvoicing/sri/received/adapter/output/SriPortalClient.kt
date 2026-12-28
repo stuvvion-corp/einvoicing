@@ -70,6 +70,7 @@ class SriPortalClient(private val props: EinvoicingProperties) {
         ))
         val page = send(http, "GET", URI.create(authorize))
         if (page.statusCode() !in 200..399) throw SriPortalException("SRI_LOGIN_PAGE_FAILED", "No se pudo abrir el login del SRI (HTTP ${page.statusCode()}).")
+        requireNoCaptcha(page.body())
         val doc = Jsoup.parse(page.body(), page.uri().toString())
         val loginForm = doc.selectFirst("form#kc-form-login")
             ?: throw SriPortalException("SRI_LOGIN_FORM_CHANGED", "El SRI no devolvió el formulario de autenticación esperado.")
@@ -137,6 +138,7 @@ class SriPortalClient(private val props: EinvoicingProperties) {
             throw SriPortalException("SRI_SESSION_INVALIDATED", "El SRI invalidó la sesión durante la navegación.")
         }
         page = send(http, "GET", base.resolve(cfg.receivedPath))
+        requireNoCaptcha(page.body())
         if (page.statusCode() !in 200..399) throw SriPortalException("SRI_RECEIVED_PAGE_FAILED", "No se pudo abrir comprobantes recibidos en el SRI.")
         var form = parseJsfForm(page.body(), page.uri())
         val all = mutableListOf<SriReceivedRow>()
@@ -155,6 +157,7 @@ class SriPortalClient(private val props: EinvoicingProperties) {
                 "Faces-Request" to "partial/ajax",
                 "X-Requested-With" to "XMLHttpRequest",
             ))
+            requireNoCaptcha(response.body())
             val html = partialUpdate(response.body(), "frmPrincipal:tablaCompRecibidos")
                 ?: partialUpdate(response.body(), "frmPrincipal:panelListaComprobantes")
                 ?: throw SriPortalException("SRI_JSF_SESSION_EXPIRED", "La sesión JSF expiró durante la consulta. Vuelve a intentar.")
@@ -259,6 +262,13 @@ class SriPortalClient(private val props: EinvoicingProperties) {
         } else builder.GET()
         return try { http.send(builder.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8)) }
         catch (e: Exception) { throw SriPortalException("SRI_NETWORK_ERROR", "No fue posible comunicarse con el portal SRI (${e.javaClass.simpleName}).") }
+    }
+
+    private fun requireNoCaptcha(content: String) {
+        val lower = content.lowercase()
+        if (lower.contains("g-recaptcha") || lower.contains("recaptcha") || lower.contains("captcha")) {
+            throw SriPortalException("SRI_REQUIRES_USER_ACTION", "El SRI solicita una verificación CAPTCHA. La consulta se detuvo para que no se intente evadir ese control.")
+        }
     }
 
     private fun ensureSriUri(uri: URI) {
