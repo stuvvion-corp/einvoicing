@@ -7,13 +7,13 @@ import org.springframework.r2dbc.core.awaitRowsUpdated
 import org.springframework.stereotype.Service
 import org.springframework.transaction.reactive.TransactionalOperator
 import org.springframework.transaction.reactive.executeAndAwait
-import org.stuvvion.einvoicing.document.adapter.output.sri.SriGatewayAdapter
 import org.stuvvion.einvoicing.document.application.port.output.SriAuthorization
 import org.stuvvion.einvoicing.document.application.port.output.SriGateway
 import org.stuvvion.einvoicing.document.domain.model.AccessKey
 import org.stuvvion.einvoicing.document.domain.model.SriEnvironment
 import org.stuvvion.einvoicing.document.adapter.output.xml.SecureXml
 import org.stuvvion.einvoicing.sri.received.adapter.output.SriPortalClient
+import org.stuvvion.einvoicing.sri.received.application.SriCredentialsRequiredException
 import org.stuvvion.einvoicing.sri.received.adapter.output.SriPortalException
 import org.stuvvion.einvoicing.shared.ConflictException
 import org.stuvvion.einvoicing.shared.NotFoundException
@@ -119,7 +119,7 @@ class SriReceivedSyncService(
                 if (key == null) { partial = true; continue }
                 when (val auth = sri.authorize(environment, key)) {
                     is SriAuthorization.Authorized -> {
-                        val data = parseAuthorizedXml(auth.xml)
+                        val data = parseAuthorizedXml(auth.xml, key.value)
                         if (data == null) { partial = true; continue }
                         val inserted = store(job, key.value, data, auth.xml)
                         if (inserted) imported++ else duplicates++
@@ -130,6 +130,8 @@ class SriReceivedSyncService(
             }
             val finalStatus = if (partial) "PARTIAL" else "COMPLETED"
             update(job.id, finalStatus, total = rows.size, imported = imported, duplicates = duplicates, finished = true)
+        } catch (e: SriCredentialsRequiredException) {
+            update(job.id, "REQUIRES_USER_ACTION", imported = imported, duplicates = duplicates, error = e.errorCode, finished = true)
         } catch (e: SriPortalException) {
             if (e.code == "SRI_CREDENTIALS_REJECTED") {
                 credentials.markAuthentication(job.organizationId, job.issuerId, false, e.code)
@@ -157,7 +159,7 @@ class SriReceivedSyncService(
         return count == 1L
     }
 
-    private fun parseAuthorizedXml(authorizationXml: ByteArray): ReceivedXmlData? = try {
+    private fun parseAuthorizedXml(authorizationXml: ByteArray, accessKey: String): ReceivedXmlData? = try {
         val envelope = SecureXml.parse(authorizationXml)
         val embedded = envelope.getElementsByTagNameNS("*", "comprobante").item(0)?.textContent?.trim()
             ?: return null
@@ -180,7 +182,8 @@ class SriReceivedSyncService(
             ?: BigDecimal.ZERO
         val dateText = value(first("infoFactura") ?: first("infoLiquidacionCompra") ?: first("infoNotaCredito") ?: first("infoCompRetencion") ?: first("infoGuiaRemision"), "fechaEmision")
         val date = dateText?.let { runCatching { LocalDate.parse(it, DateTimeFormatter.ofPattern("dd/MM/yyyy")) }.getOrNull() }
-            ?: LocalDate.now()
+            ?: runCatching { LocalDate.parse(accessKey.substring(0, 8), DateTimeFormatter.ofPattern("ddMMyyyy")) }.getOrNull()
+            ?: return null
         ReceivedXmlData(supplier, supplierName, "$establishment-$point-$sequential", date, total,
             value(info, "codDoc")?.takeIf { it.length == 2 } ?: "00")
     } catch (_: Exception) { null }
