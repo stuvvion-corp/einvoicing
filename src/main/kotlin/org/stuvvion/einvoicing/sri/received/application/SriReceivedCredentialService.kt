@@ -7,7 +7,7 @@ import org.springframework.r2dbc.core.awaitRowsUpdated
 import org.springframework.stereotype.Service
 import org.springframework.transaction.reactive.TransactionalOperator
 import org.springframework.transaction.reactive.executeAndAwait
-import org.stuvvion.einvoicing.document.adapter.output.vault.CertificateVault
+import org.stuvvion.einvoicing.sri.received.application.port.output.SriCredentialVault
 import org.stuvvion.einvoicing.shared.ConflictException
 import org.stuvvion.einvoicing.shared.NotFoundException
 import java.security.MessageDigest
@@ -36,7 +36,7 @@ data class SriStoredCredentialStatus(
 @Service
 class SriReceivedCredentialService(
     private val db: DatabaseClient,
-    private val vault: CertificateVault,
+    private val vault: SriCredentialVault,
     private val tx: TransactionalOperator,
     private val clock: Clock,
 ) {
