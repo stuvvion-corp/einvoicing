@@ -23,6 +23,8 @@ import java.util.UUID
 class SriCredentialsRequiredException(val errorCode: String) : RuntimeException(errorCode)
 
 data class SriCredentialMaterial(val additionalId: ByteArray, val password: ByteArray)
+private data class ChallengeContext(val id: UUID, val organizationId: UUID, val issuerId: UUID, val actorId: String)
+private data class ExistingCredential(val id: UUID, val version: Long, val sealedAdditional: ByteArray, val sealedPassword: ByteArray)
 
 data class SriStoredCredentialStatus(
     val status: String,
@@ -69,7 +71,7 @@ class SriReceivedCredentialService(
                     "SELECT id,organization_id,issuer_id,actor_id FROM einvoicing.sri_credential_challenge " +
                         "WHERE token_hash=:hash AND expires_at>:now AND consumed_at IS NULL"
                 ).bind("hash", sha256(challenge)).bind("now", now.atOffset(ZoneOffset.UTC))
-                    .map { r -> arrayOf(r.get("id", UUID::class.java)!!, r.get("organization_id", UUID::class.java)!!, r.get("issuer_id", UUID::class.java)!!, r.get("actor_id", String::class.java)!!) }
+                    .map { r -> ChallengeContext(r.get("id", UUID::class.java)!!, r.get("organization_id", UUID::class.java)!!, r.get("issuer_id", UUID::class.java)!!, r.get("actor_id", String::class.java)!!) }
                     .one().awaitSingleOrNull() ?: throw ConflictException("la solicitud de la extensión expiró; vuelve a consultar")
                 val consumed = db.sql(
                     "UPDATE einvoicing.sri_credential_challenge SET consumed_at=:now WHERE id=:id AND consumed_at IS NULL AND expires_at>:now"
@@ -81,7 +83,7 @@ class SriReceivedCredentialService(
                     "SELECT id,credential_version,sealed_additional_id,sealed_password FROM einvoicing.sri_credential " +
                         "WHERE organization_id=:org AND issuer_id=:issuer"
                 ).bind("org", c[1] as UUID).bind("issuer", c[2] as UUID)
-                    .map { r -> arrayOf(r.get("id", UUID::class.java)!!, r.get("credential_version", Number::class.java)!!.toLong(),
+                    .map { r -> ExistingCredential(r.get("id", UUID::class.java)!!, r.get("credential_version", Number::class.java)!!.toLong(),
                         r.get("sealed_additional_id", ByteArray::class.java)!!, r.get("sealed_password", ByteArray::class.java)!!) }
                     .one().awaitSingleOrNull()
                 if (existing == null) {
