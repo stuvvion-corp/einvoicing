@@ -74,11 +74,11 @@ class SriReceivedCredentialService(
                 ).bind("now", now.atOffset(ZoneOffset.UTC)).bind("id", c[0] as UUID).fetch().rowsUpdated().awaitSingle()
                 if (consumed != 1L) throw ConflictException("la solicitud de la extensión ya fue utilizada")
                 val sealedAdditional = vault.seal(additionalBytes, c[1] as UUID, c[2] as UUID)
-                val sealedPassword = vault.seal(passwordBytes, c.second, c.third)
+                val sealedPassword = vault.seal(passwordBytes, c[1] as UUID, c[2] as UUID)
                 val existing = db.sql(
                     "SELECT id,credential_version,sealed_additional_id,sealed_password FROM einvoicing.sri_credential " +
                         "WHERE organization_id=:org AND issuer_id=:issuer"
-                ).bind("org", c.second).bind("issuer", c.third)
+                ).bind("org", c[1] as UUID).bind("issuer", c[2] as UUID)
                     .map { r -> arrayOf(r.get("id", UUID::class.java)!!, r.get("credential_version", Number::class.java)!!.toLong(),
                         r.get("sealed_additional_id", ByteArray::class.java)!!, r.get("sealed_password", ByteArray::class.java)!!) }
                     .one().awaitSingleOrNull()
@@ -86,12 +86,12 @@ class SriReceivedCredentialService(
                     db.sql(
                         "INSERT INTO einvoicing.sri_credential (id,organization_id,issuer_id,sealed_additional_id,sealed_password,status,updated_by) " +
                             "VALUES (:id,:org,:issuer,:additional,:password,'PENDING',:actor)"
-                    ).bind("id", UUID.randomUUID()).bind("org", c.second).bind("issuer", c.third)
+                    ).bind("id", UUID.randomUUID()).bind("org", c[1] as UUID).bind("issuer", c[2] as UUID)
                         .bind("additional", sealedAdditional).bind("password", sealedPassword).bind("actor", c[3] as String)
                         .fetch().rowsUpdated().awaitSingle()
                 } else {
-                    val oldAdditional = vault.open(existing[2] as ByteArray, c.second, c.third)
-                    val oldPassword = vault.open(existing[3] as ByteArray, c.second, c.third)
+                    val oldAdditional = vault.open(existing[2] as ByteArray, c[1] as UUID, c[2] as UUID)
+                    val oldPassword = vault.open(existing[3] as ByteArray, c[1] as UUID, c[2] as UUID)
                     val changed = !MessageDigest.isEqual(oldAdditional, additionalBytes) || !MessageDigest.isEqual(oldPassword, passwordBytes)
                     oldAdditional.fill(0); oldPassword.fill(0)
                     if (changed) {
@@ -100,7 +100,7 @@ class SriReceivedCredentialService(
                                 "status='PENDING',credential_version=:version,last_error_code=NULL,updated_by=:actor,updated_at=:now " +
                                 "WHERE id=:id"
                         ).bind("additional", sealedAdditional).bind("password", sealedPassword)
-                            .bind("version", (existing[1] as Long) + 1).bind("actor", "browser-extension")
+                            .bind("version", (existing[1] as Long) + 1).bind("actor", c[3] as String)
                             .bind("now", now.atOffset(ZoneOffset.UTC)).bind("id", existing[0] as UUID)
                             .fetch().rowsUpdated().awaitSingle()
                     } else {
