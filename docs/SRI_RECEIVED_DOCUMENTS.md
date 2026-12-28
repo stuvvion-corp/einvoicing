@@ -49,4 +49,4 @@ Los WSDL SOAP de autorización reutilizan `SRI_AUTORIZACION_TEST` y `SRI_AUTORIZ
 - Ejecutar compilación/tests Gradle y pruebas controladas con una cuenta de contribuyente autorizada.
 - Validar el formulario Keycloak y la respuesta JSF actual; el SRI puede modificar su interfaz.
 - Probar la ruta de desafío CAPTCHA interactivo (si se presenta): pedir intervención sin automatizarla.
-- Probar la navegación MPT con los valores de configuración de Laravel y el reintento de meses/documentos pendientes.
+- Probar la navegación MPT con los valores de configuración de Laravel, reintento mensual, segundo pase SOAP y fallback XML de portal.

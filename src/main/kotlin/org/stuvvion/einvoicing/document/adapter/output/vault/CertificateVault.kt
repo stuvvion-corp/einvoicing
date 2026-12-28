@@ -1,6 +1,7 @@
 package org.stuvvion.einvoicing.document.adapter.output.vault
 
 import org.springframework.stereotype.Component
+import org.stuvvion.einvoicing.sri.received.application.port.output.SriCredentialVault
 import org.stuvvion.einvoicing.config.EinvoicingProperties
 import java.security.SecureRandom
 import java.util.Base64
@@ -17,7 +18,7 @@ import javax.crypto.spec.SecretKeySpec
  * Las claves vienen del entorno/gestor de secretos; NUNCA se escriben en logs.
  */
 @Component
-class CertificateVault(props: EinvoicingProperties) {
+class CertificateVault(props: EinvoicingProperties) : SriCredentialVault {
 
     private val currentId = props.vault.keyId
     private val keys: Map<Int, SecretKeySpec>
@@ -41,7 +42,7 @@ class CertificateVault(props: EinvoicingProperties) {
         return SecretKeySpec(raw, "AES")
     }
 
-    fun seal(plain: ByteArray, org: UUID, issuer: UUID): ByteArray {
+    override fun seal(plain: ByteArray, org: UUID, issuer: UUID): ByteArray {
         val iv = ByteArray(12).also(random::nextBytes)
         val c = Cipher.getInstance("AES/GCM/NoPadding")
         c.init(Cipher.ENCRYPT_MODE, keys.getValue(currentId), GCMParameterSpec(128, iv))
@@ -49,7 +50,7 @@ class CertificateVault(props: EinvoicingProperties) {
         return byteArrayOf(2, currentId.toByte()) + iv + c.doFinal(plain)
     }
 
-    fun open(sealed: ByteArray, org: UUID, issuer: UUID): ByteArray {
+    override fun open(sealed: ByteArray, org: UUID, issuer: UUID): ByteArray {
         require(sealed.size > 14) { "blob sellado inválido" }
         val (key, ivStart) = when (sealed[0].toInt()) {
             1 -> (keys[1] ?: throw IllegalStateException("falta la clave kid=1 para abrir un blob heredado")) to 1
