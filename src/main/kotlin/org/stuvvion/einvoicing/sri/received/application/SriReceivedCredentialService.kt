@@ -20,6 +20,8 @@ import java.time.ZoneOffset
 import java.util.Base64
 import java.util.UUID
 
+class SriCredentialsRequiredException(val errorCode: String) : RuntimeException(errorCode)
+
 data class SriCredentialMaterial(val additionalId: ByteArray, val password: ByteArray)
 
 data class SriStoredCredentialStatus(
@@ -124,9 +126,9 @@ class SriReceivedCredentialService(
         ).bind("org", org).bind("issuer", issuerId).map { r ->
             Triple(r.get("sealed_additional_id", ByteArray::class.java)!!,
                 r.get("sealed_password", ByteArray::class.java)!!, r.get("status", String::class.java)!!.trim())
-        }.one().awaitSingleOrNull() ?: throw NotFoundException("credenciales SRI no configuradas")
+        }.one().awaitSingleOrNull() ?: throw SriCredentialsRequiredException("SRI_CREDENTIALS_REQUIRED")
         if (row.third == "INVALID" || row.third == "REQUIRES_USER_ACTION") {
-            throw ConflictException("las credenciales SRI requieren actualización")
+            throw SriCredentialsRequiredException("SRI_CREDENTIALS_INVALID")
         }
         return SriCredentialMaterial(vault.open(row.first, org, issuerId), vault.open(row.second, org, issuerId))
     }
