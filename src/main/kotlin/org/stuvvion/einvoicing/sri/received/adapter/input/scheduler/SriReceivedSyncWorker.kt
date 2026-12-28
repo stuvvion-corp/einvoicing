@@ -2,6 +2,8 @@ package org.stuvvion.einvoicing.sri.received.adapter.input.scheduler
 
 import jakarta.annotation.PreDestroy
 import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import org.slf4j.LoggerFactory
 import org.springframework.boot.context.event.ApplicationReadyEvent
 import org.springframework.context.event.EventListener
@@ -17,6 +19,7 @@ class SriReceivedSyncWorker(
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val concurrency = Semaphore(props.sri.maxConcurrentCalls.coerceAtLeast(1))
 
     @EventListener(ApplicationReadyEvent::class)
     fun start() {
@@ -27,7 +30,7 @@ class SriReceivedSyncWorker(
                     while (processed < props.outbox.batchSize && isActive) {
                         val id = sync.claimNext() ?: break
                         launch {
-                            runCatching { sync.process(id) }
+                            runCatching { concurrency.withPermit { sync.process(id) } }
                                 .onFailure { log.error("falló sync SRI id={}: {}", id, it.javaClass.simpleName) }
                         }
                         processed++
