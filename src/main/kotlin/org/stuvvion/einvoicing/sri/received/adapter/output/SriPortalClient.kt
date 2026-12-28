@@ -41,13 +41,13 @@ class SriPortalClient(private val props: EinvoicingProperties) {
         require(ruc.matches(Regex("[0-9]{13}"))) { "RUC inválido" }
         require(from <= to) { "rango de fechas inválido" }
         require(from.plusMonths(59) >= to) { "el rango máximo permitido es 60 meses" }
-        if (cfg.menuPath.isBlank() || cfg.receivedPath.isBlank()) {
-            throw SriPortalException("SRI_PORTAL_PATHS_NOT_CONFIGURED", "Configura SRI_PORTAL_MENU_PATH y SRI_PORTAL_RECEIVED_PATH con las rutas vigentes del portal.")
+        if (cfg.issuedPath.isBlank() || cfg.receivedPath.isBlank()) {
+            throw SriPortalException("SRI_PORTAL_PATHS_NOT_CONFIGURED", "Configura SRI_PORTAL_DOCS_ISSUED_PATH y SRI_PORTAL_DOCS_RECEIVED_PATH.")
         }
         val cookies = CookieManager().apply { setCookiePolicy(CookiePolicy.ACCEPT_ALL) }
         val http = HttpClient.newBuilder()
             .cookieHandler(cookies)
-            .connectTimeout(Duration.ofMillis(props.sri.connectTimeoutMs.toLong()))
+            .connectTimeout(Duration.ofSeconds(cfg.timeoutSeconds.coerceIn(1, 60)))
             .followRedirects(HttpClient.Redirect.NEVER)
             .build()
         val base = URI.create(cfg.baseUrl.trimEnd('/'))
@@ -124,7 +124,14 @@ class SriPortalClient(private val props: EinvoicingProperties) {
     private fun fetchReceived(http: HttpClient, base: URI, ruc: String, dateFrom: LocalDate, dateTo: LocalDate): List<SriReceivedRow> {
         val from = YearMonth.from(dateFrom)
         val to = YearMonth.from(dateTo)
-        var page = send(http, "GET", base.resolve(cfg.menuPath))
+        val menuContext = mapOf(
+            "contextoMPT" to cfg.menuContextUrl,
+            "pathMPT" to cfg.menuContextPath,
+            "actualMPT" to "Comprobantes electrónicos recibidos ",
+            "linkMPT" to "${cfg.receivedPath}?",
+            "esFavorito" to cfg.menuFavorite,
+        )
+        var page = send(http, "GET", base.resolve(cfg.issuedPath), menuContext)
         var finalUri = page.uri()
         for (hop in 0 until 5) {
             val security = securityForm(page.body(), finalUri) ?: break
@@ -141,7 +148,7 @@ class SriPortalClient(private val props: EinvoicingProperties) {
         if (finalUri.toString().contains("/sri-en-linea/contribuyente/perfil")) {
             throw SriPortalException("SRI_SESSION_INVALIDATED", "El SRI invalidó la sesión durante la navegación.")
         }
-        page = send(http, "GET", base.resolve(cfg.receivedPath))
+        page = send(http, "GET", base.resolve(cfg.receivedPath), menuContext)
         requireNoCaptcha(page.body())
         if (page.statusCode() !in 200..399) throw SriPortalException("SRI_RECEIVED_PAGE_FAILED", "No se pudo abrir comprobantes recibidos en el SRI.")
         var form = parseJsfForm(page.body(), page.uri())
@@ -232,7 +239,7 @@ class SriPortalClient(private val props: EinvoicingProperties) {
         referer: String? = null, headers: Map<String, String> = emptyMap(),
     ): HttpResponse<String> {
         if (method == "GET") {
-            var current = uri
+            var current = if (fields.isEmpty()) uri else withQuery(uri, fields)
             var currentReferer = referer
             repeat(15) {
                 val response = sendOnce(http, "GET", current, emptyMap(), currentReferer, headers)
@@ -253,7 +260,7 @@ class SriPortalClient(private val props: EinvoicingProperties) {
         referer: String?, headers: Map<String, String>,
     ): HttpResponse<String> {
         ensureSriUri(uri)
-        val builder = HttpRequest.newBuilder(uri).timeout(Duration.ofMillis(cfg.timeoutMs))
+        val builder = HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(cfg.timeoutSeconds.coerceIn(1, 120)))
             .header("User-Agent", cfg.userAgent)
             .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
             .header("Accept-Language", "es-EC,es;q=0.9")
@@ -269,10 +276,19 @@ class SriPortalClient(private val props: EinvoicingProperties) {
     }
 
     private fun requireNoCaptcha(content: String) {
-        val lower = content.lowercase()
-        if (lower.contains("g-recaptcha") || lower.contains("recaptcha") || lower.contains("captcha")) {
-            throw SriPortalException("SRI_REQUIRES_USER_ACTION", "El SRI solicita una verificación CAPTCHA. La consulta se detuvo para que no se intente evadir ese control.")
+        // No confundir scripts/recursos genéricos de reCAPTCHA con un desafío activo.
+        // Solo detener el flujo cuando el HTML contiene un widget interactivo.
+        val doc = Jsoup.parse(content)
+        val activeChallenge = doc.selectFirst("div.g-recaptcha[data-sitekey], iframe[title*=reCAPTCHA], iframe[src*=recaptcha/api2/bframe]") != null
+        if (activeChallenge) {
+            throw SriPortalException("SRI_REQUIRES_USER_ACTION", "El SRI presentó un desafío CAPTCHA interactivo; se requiere intervención del usuario.")
         }
+    }
+
+    private fun withQuery(uri: URI, fields: Map<String, String>): URI {
+        val query = fields.entries.joinToString("&") { "${enc(it.key)}=${enc(it.value)}" }
+        val separator = if (uri.rawQuery.isNullOrBlank()) "?" else "&"
+        return URI.create(uri.toString() + separator + query)
     }
 
     private fun ensureSriUri(uri: URI) {
