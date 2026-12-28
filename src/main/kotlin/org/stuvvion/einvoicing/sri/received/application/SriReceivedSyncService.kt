@@ -82,8 +82,7 @@ class SriReceivedSyncService(
     suspend fun claimNext(): UUID? = tx.executeAndAwait {
         db.sql(
             "UPDATE einvoicing.sri_received_sync SET status='AUTHENTICATING',started_at=now(),updated_at=now() " +
-                "WHERE id=(SELECT id FROM einvoicing.sri_received_sync WHERE status='PENDING' ORDER BY created_at " +
-                "FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING id"
+                "WHERE id=(SELECT id FROM einvoicing.sri_received_sync WHERE status='PENDING' ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING id"
         ).map { r -> r.get("id", UUID::class.java)!! }.one().awaitSingleOrNull()
     }
 
