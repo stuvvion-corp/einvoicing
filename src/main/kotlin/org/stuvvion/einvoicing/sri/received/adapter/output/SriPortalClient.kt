@@ -3,6 +3,11 @@ package org.stuvvion.einvoicing.sri.received.adapter.output
 import org.jsoup.Jsoup
 import org.springframework.stereotype.Component
 import org.stuvvion.einvoicing.config.EinvoicingProperties
+import org.stuvvion.einvoicing.sri.received.application.port.output.SriPortalException
+import org.stuvvion.einvoicing.sri.received.application.port.output.SriPortalSession
+import org.stuvvion.einvoicing.sri.received.application.port.output.SriReceivedFetchResult
+import org.stuvvion.einvoicing.sri.received.application.port.output.SriReceivedPortal
+import org.stuvvion.einvoicing.sri.received.application.port.output.SriReceivedRow
 import java.net.CookieManager
 import java.net.CookiePolicy
 import java.net.URI
@@ -18,27 +23,17 @@ import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import java.util.UUID
 
-data class SriReceivedRow(
-    val accessKey: String,
-    val counterpartId: String,
-    val counterpartName: String,
-    val issueDateFromKey: String,
-)
-
-data class SriPortalSession internal constructor(internal val http: HttpClient, internal val base: URI)
-data class SriReceivedFetchResult(val rows: List<SriReceivedRow>, val incompleteMonths: Int, val session: SriPortalSession)
-
-class SriPortalException(val code: String, message: String) : RuntimeException(message)
+private data class SriPortalSessionImpl(internal val http: HttpClient, internal val base: URI) : SriPortalSession
 
 /**
  * Cliente aislado por ejecución. CookieManager no se comparte entre organizaciones ni ejecuciones.
  * El portal SRI usa Keycloak OIDC + sesión JSF; el código no persiste cookies ni tokens.
  */
 @Component
-class SriPortalClient(private val props: EinvoicingProperties) {
+class SriPortalClient(private val props: EinvoicingProperties) : SriReceivedPortal {
     private val cfg = props.sri.portal
 
-    fun authenticateAndFetch(ruc: String, additionalId: String, password: String, dateFrom: LocalDate, dateTo: LocalDate): SriReceivedFetchResult {
+    override fun authenticateAndFetch(ruc: String, additionalId: String, password: String, dateFrom: LocalDate, dateTo: LocalDate): SriReceivedFetchResult {
         val from = YearMonth.from(dateFrom)
         val to = YearMonth.from(dateTo)
         require(ruc.matches(Regex("[0-9]{13}"))) { "RUC inválido" }
@@ -251,7 +246,8 @@ class SriPortalClient(private val props: EinvoicingProperties) {
      * localiza la fila por clave de acceso y pulsa el comando JSF lnkXml.
      * Reutiliza exclusivamente la sesión efímera creada para esta sincronización.
      */
-    fun downloadReceivedXmlFallback(session: SriPortalSession, accessKey: String): ByteArray? {
+    override fun downloadReceivedXmlFallback(session: SriPortalSession, accessKey: String): ByteArray? {
+        val portalSession = session as? SriPortalSessionImpl ?: return null
         if (!accessKey.matches(Regex("[0-9]{49}"))) return null
         val date = runCatching {
             LocalDate.parse(accessKey.substring(0, 8), DateTimeFormatter.ofPattern("ddMMyyyy"))
@@ -271,7 +267,7 @@ class SriPortalClient(private val props: EinvoicingProperties) {
             "linkMPT" to "${cfg.receivedPath}?",
             "esFavorito" to cfg.menuFavorite,
         )
-        var page = send(session.http, "GET", session.base.resolve(cfg.issuedPath), menuContext)
+        var page = send(portalSession.http, "GET", portalSession.base.resolve(cfg.issuedPath), menuContext)
         var finalUri = page.uri()
         for (hop in 0 until 5) {
             val security = securityForm(page.body(), finalUri) ?: break
