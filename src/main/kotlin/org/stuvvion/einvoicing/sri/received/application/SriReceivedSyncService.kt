@@ -154,6 +154,7 @@ class SriReceivedSyncService(
             }
             // Segundo pase: el SRI puede tardar en indexar una autorización. Se vuelve a consultar
             // lo pendiente después de terminar el primer lote, sin detener el resto de documentos.
+            val unresolvedRows = mutableListOf<org.stuvvion.einvoicing.sri.received.adapter.output.SriReceivedRow>()
             for (row in pendingRows) {
                 update(job.id, "DOWNLOADING", total = rows.size, imported = imported, duplicates = duplicates)
                 val key = runCatching { AccessKey.parse(row.accessKey) }.getOrNull()
@@ -172,8 +173,26 @@ class SriReceivedSyncService(
                         }
                     }
                     SriAuthorization.NotFound, SriAuthorization.InProcess,
-                    is SriAuthorization.NotAuthorized, is SriAuthorization.Uncertain -> partial = true
+                    is SriAuthorization.NotAuthorized, is SriAuthorization.Uncertain -> unresolvedRows += row
                 }
+            }
+            // Último fallback: el Laravel descargaba el XML desde la tabla JSF cuando SOAP no
+            // encontraba todavía la autorización. Se reutiliza la sesión efímera ya autenticada.
+            for (row in unresolvedRows) {
+                update(job.id, "DOWNLOADING", total = rows.size, imported = imported, duplicates = duplicates)
+                val portalXml = portal.downloadReceivedXmlFallback(fetched.session, row.accessKey)
+                if (portalXml == null) {
+                    partial = true
+                    continue
+                }
+                val signedXml = extractSignedXml(portalXml)
+                val data = parseDocumentXml(signedXml, row.accessKey)
+                if (data == null) {
+                    partial = true
+                    continue
+                }
+                val inserted = store(job, row.accessKey, data, signedXml)
+                if (inserted) imported++ else duplicates++
             }
             val finalStatus = if (partial) "PARTIAL" else "COMPLETED"
             update(job.id, finalStatus, total = rows.size, imported = imported, duplicates = duplicates, finished = true)
