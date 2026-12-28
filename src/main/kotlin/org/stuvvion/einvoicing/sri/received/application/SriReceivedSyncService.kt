@@ -112,7 +112,7 @@ class SriReceivedSyncService(
                     IssuerSriData(r.get("ruc", String::class.java)!!.trim(), r.get("environment", Number::class.java)!!.toInt())
                 }.one().awaitSingleOrNull() ?: throw NotFoundException("emisor no encontrado")
             val material = credentials.openForSync(job.organizationId, job.issuerId)
-            val rows = try {
+            val fetched = try {
                 val additional = material.additionalId.toString(Charsets.UTF_8)
                 val password = material.password.toString(Charsets.UTF_8)
                 val heartbeat = CoroutineScope(Dispatchers.IO).launch {
@@ -130,9 +130,12 @@ class SriReceivedSyncService(
                 material.additionalId.fill(0)
                 material.password.fill(0)
             }
+            val rows = fetched.rows
+            partial = fetched.incompleteMonths > 0
             credentials.markAuthentication(job.organizationId, job.issuerId, true)
             update(job.id, "EXTRACTING", total = rows.size)
             val environment = if (issuer.environment == 1) SriEnvironment.TEST else SriEnvironment.PRODUCTION
+            val pendingRows = mutableListOf<org.stuvvion.einvoicing.sri.received.adapter.output.SriReceivedRow>()
             for (row in rows) {
                 update(job.id, "DOWNLOADING", total = rows.size, imported = imported, duplicates = duplicates)
                 val key = runCatching { AccessKey.parse(row.accessKey) }.getOrNull()
@@ -145,7 +148,30 @@ class SriReceivedSyncService(
                         val inserted = store(job, key.value, data, signedXml)
                         if (inserted) imported++ else duplicates++
                     }
-                    SriAuthorization.NotFound, SriAuthorization.InProcess -> partial = true
+                    SriAuthorization.NotFound, SriAuthorization.InProcess -> pendingRows += row
+                    is SriAuthorization.NotAuthorized, is SriAuthorization.Uncertain -> pendingRows += row
+                }
+            }
+            // Segundo pase: el SRI puede tardar en indexar una autorización. Se vuelve a consultar
+            // lo pendiente después de terminar el primer lote, sin detener el resto de documentos.
+            for (row in pendingRows) {
+                update(job.id, "DOWNLOADING", total = rows.size, imported = imported, duplicates = duplicates)
+                val key = runCatching { AccessKey.parse(row.accessKey) }.getOrNull()
+                if (key == null) {
+                    partial = true
+                    continue
+                }
+                when (val auth = sri.authorize(environment, key)) {
+                    is SriAuthorization.Authorized -> {
+                        val signedXml = extractSignedXml(auth.xml)
+                        val data = parseDocumentXml(signedXml, key.value)
+                        if (data == null) partial = true
+                        else {
+                            val inserted = store(job, key.value, data, signedXml)
+                            if (inserted) imported++ else duplicates++
+                        }
+                    }
+                    SriAuthorization.NotFound, SriAuthorization.InProcess,
                     is SriAuthorization.NotAuthorized, is SriAuthorization.Uncertain -> partial = true
                 }
             }

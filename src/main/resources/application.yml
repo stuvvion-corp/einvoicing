@@ -67,14 +67,17 @@ einvoicing:
     recepcion-prod: ${SRI_RECEPCION_PROD}
     autorizacion-prod: ${SRI_AUTORIZACION_PROD}
     connect-timeout-ms: 5000
-    read-timeout-ms: 30000
+    read-timeout-seconds: ${SRI_HTTP_TIMEOUT:30}
     max-concurrent-calls: 8
     # Ficha técnica: el SRI indica máx. 24 h desde RECIBIDA para autorizar (ver docs/04)
     authorization-deadline-hours: 24
     portal:
       base-url: ${SRI_PORTAL_BASE_URL:https://srienlinea.sri.gob.ec}
-      menu-path: ${SRI_PORTAL_MENU_PATH:}
-      received-path: ${SRI_PORTAL_RECEIVED_PATH:}
+      issued-path: ${SRI_PORTAL_DOCS_ISSUED_PATH:/comprobantes-electronicos-internet/pages/consultas/menu.jsf}
+      received-path: ${SRI_PORTAL_DOCS_RECEIVED_PATH:/comprobantes-electronicos-internet/pages/consultas/recibidos/comprobantesRecibidos.jsf}
+      menu-context-url: ${SRI_PORTAL_MENU_CONTEXTO:https://srienlinea.sri.gob.ec/tuportal-internet}
+      menu-context-path: ${SRI_PORTAL_MENU_PATH:Facturación Electrónica}
+      menu-favorite: ${SRI_PORTAL_MENU_FAVORITO:S}
       keycloak-authorize-path: /auth/realms/Internet/protocol/openid-connect/auth
       keycloak-token-path: /auth/realms/Internet/protocol/openid-connect/token
       keycloak-client-id: app-sri-claves-angular

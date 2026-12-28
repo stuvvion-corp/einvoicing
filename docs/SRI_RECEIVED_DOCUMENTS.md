@@ -22,10 +22,14 @@ Implementación inicial de `feat/sri-received-documents` dentro de `einvoicing`.
 ## Configuración requerida
 
 - `SRI_PORTAL_BASE_URL` (default `https://srienlinea.sri.gob.ec`)
-- `SRI_PORTAL_MENU_PATH`
-- `SRI_PORTAL_RECEIVED_PATH`
+- `SRI_PORTAL_DOCS_ISSUED_PATH` (default `/comprobantes-electronicos-internet/pages/consultas/menu.jsf`)
+- `SRI_PORTAL_DOCS_RECEIVED_PATH` (default `/comprobantes-electronicos-internet/pages/consultas/recibidos/comprobantesRecibidos.jsf`)
+- `SRI_PORTAL_MENU_CONTEXTO` (default `https://srienlinea.sri.gob.ec/tuportal-internet`)
+- `SRI_PORTAL_MENU_PATH` (default `Facturación Electrónica`; es el valor de `pathMPT`, no una URL)
+- `SRI_PORTAL_MENU_FAVORITO` (default `S`)
+- `SRI_HTTP_TIMEOUT` (segundos; default `30`)
 
-Las dos rutas de portal se dejan explícitas porque el ZIP PHP de referencia proporcionado no incluía el archivo de configuración donde se definen `portal_documents_issued_path` y `portal_documents_received_path`. No se inventan rutas. Deben validarse en el portal actual antes de habilitar el worker.
+Estas variables corresponden al `.env` y a `fiscal-extraction.sri` del Laravel de referencia. El backend hace GET del menú de emitidos con el contexto MPT y después abre la ruta de recibidos con el mismo contexto. `SRI_PORTAL_LOGIN_PATH`, `SRI_PORTAL_RIDE_PATH` y `SRI_SESSION_TTL_MINUTES` se conservan como referencia de la app anterior, pero este worker usa el flujo Keycloak y sesiones efímeras por sincronización; todavía no descarga RIDE.
 
 Los WSDL SOAP de autorización reutilizan `SRI_AUTORIZACION_TEST` y `SRI_AUTORIZACION_PROD` ya configurados en el servicio.
 
@@ -35,7 +39,7 @@ Los WSDL SOAP de autorización reutilizan `SRI_AUTORIZACION_TEST` y `SRI_AUTORIZ
 - La clave SRI se almacena cifrada con el vault existente.
 - No se registra la contraseña, tokens, cookies ni cuerpos XML en logs.
 - Se limita a una sincronización activa por emisor y se acota la concurrencia global.
-- Si el SRI solicita CAPTCHA u otra intervención, el worker termina en `REQUIRES_USER_ACTION`; no intenta resolver ni evadir el control.
+- Solo si el portal presenta un widget CAPTCHA interactivo se marca `REQUIRES_USER_ACTION`; la mera presencia de scripts/referencias genéricas a reCAPTCHA no detiene la consulta. No se resuelve ni evade ningún desafío.
 - Si el SRI rechaza credenciales, estas pasan a `INVALID`; la app debe solicitar actualización mediante la extensión.
 - La extracción lista claves de acceso del portal y consulta el XML autorizado por SOAP. Si el SOAP no devuelve autorización, el resultado queda `PARTIAL` para reintento posterior; el fallback de descarga XML desde el portal y RIDE todavía no forman parte de esta primera implementación.
 
@@ -44,4 +48,5 @@ Los WSDL SOAP de autorización reutilizan `SRI_AUTORIZACION_TEST` y `SRI_AUTORIZ
 - Confirmar las rutas de navegación actuales del portal en entorno autorizado.
 - Ejecutar compilación/tests Gradle y pruebas controladas con una cuenta de contribuyente autorizada.
 - Validar el formulario Keycloak y la respuesta JSF actual; el SRI puede modificar su interfaz.
-- Probar la ruta CAPTCHA manual: el comportamiento esperado es pedir intervención y no automatizarla.
+- Probar la ruta de desafío CAPTCHA interactivo (si se presenta): pedir intervención sin automatizarla.
+- Probar la navegación MPT con los valores de configuración de Laravel y el reintento de meses/documentos pendientes.

@@ -82,8 +82,12 @@ data class EinvoicingProperties(
     )
     data class SriPortal(
         val baseUrl: String = "https://srienlinea.sri.gob.ec",
-        val menuPath: String = "",
-        val receivedPath: String = "",
+        val issuedPath: String = "/comprobantes-electronicos-internet/pages/consultas/menu.jsf",
+        val receivedPath: String = "/comprobantes-electronicos-internet/pages/consultas/recibidos/comprobantesRecibidos.jsf",
+        val menuContextUrl: String = "https://srienlinea.sri.gob.ec/tuportal-internet",
+        val menuContextPath: String = "Facturación Electrónica",
+        val menuFavorite: String = "S",
+        val timeoutSeconds: Long = 30,
         val keycloakAuthorizePath: String = "/auth/realms/Internet/protocol/openid-connect/auth",
         val keycloakTokenPath: String = "/auth/realms/Internet/protocol/openid-connect/token",
         val keycloakClientId: String = "app-sri-claves-angular",
@@ -92,7 +96,7 @@ data class EinvoicingProperties(
         val timeoutMs: Long = 30_000,
         val userAgent: String = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/128.0.0.0 Safari/537.36",
     ) {
-        override fun toString() = "SriPortal(baseUrl=$baseUrl, menuPath=$menuPath, receivedPath=$receivedPath)"
+        override fun toString() = "SriPortal(baseUrl=$baseUrl, issuedPath=$issuedPath, receivedPath=$receivedPath)"
     }
     data class Signing(val maxConcurrent: Int = 4)
     data class Outbox(val pollIntervalMs: Long = 2000, val batchSize: Int = 20)
