@@ -224,6 +224,27 @@ class SriPortalClient(private val props: EinvoicingProperties) {
         http: HttpClient, method: String, uri: URI, fields: Map<String, String> = emptyMap(),
         referer: String? = null, headers: Map<String, String> = emptyMap(),
     ): HttpResponse<String> {
+        if (method == "GET") {
+            var current = uri
+            var currentReferer = referer
+            repeat(15) {
+                val response = sendOnce(http, "GET", current, emptyMap(), currentReferer, headers)
+                val location = response.headers().firstValue("location").orElse(null)
+                if (response.statusCode() in setOf(301, 302, 303, 307, 308) && location != null) {
+                    currentReferer = current.toString()
+                    current = current.resolve(location)
+                    ensureSriUri(current)
+                } else return response
+            }
+            throw SriPortalException("SRI_TOO_MANY_REDIRECTS", "El portal SRI excedió el límite de redirecciones.")
+        }
+        return sendOnce(http, method, uri, fields, referer, headers)
+    }
+
+    private fun sendOnce(
+        http: HttpClient, method: String, uri: URI, fields: Map<String, String>,
+        referer: String?, headers: Map<String, String>,
+    ): HttpResponse<String> {
         ensureSriUri(uri)
         val builder = HttpRequest.newBuilder(uri).timeout(Duration.ofMillis(cfg.timeoutMs))
             .header("User-Agent", cfg.userAgent)
