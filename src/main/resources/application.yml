@@ -71,6 +71,16 @@ einvoicing:
     max-concurrent-calls: 8
     # Ficha técnica: el SRI indica máx. 24 h desde RECIBIDA para autorizar (ver docs/04)
     authorization-deadline-hours: 24
+    portal:
+      base-url: ${SRI_PORTAL_BASE_URL:https://srienlinea.sri.gob.ec}
+      menu-path: ${SRI_PORTAL_MENU_PATH:}
+      received-path: ${SRI_PORTAL_RECEIVED_PATH:}
+      keycloak-authorize-path: /auth/realms/Internet/protocol/openid-connect/auth
+      keycloak-token-path: /auth/realms/Internet/protocol/openid-connect/token
+      keycloak-client-id: app-sri-claves-angular
+      keycloak-redirect-uri: https://srienlinea.sri.gob.ec/sri-en-linea//contribuyente/perfil
+      warmup-path: /tuportal-internet/accederAplicacion.jspa?redireccion=57&idGrupo=55
+      timeout-ms: 30000
   signing:
     max-concurrent: 4
   # Autocompletado por RUC/cédula contra el catastro público del SRI (sin clave ni proveedores de terceros).
