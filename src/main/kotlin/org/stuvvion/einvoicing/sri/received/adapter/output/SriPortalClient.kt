@@ -25,6 +25,8 @@ data class SriReceivedRow(
     val issueDateFromKey: String,
 )
 
+data class SriReceivedFetchResult(val rows: List<SriReceivedRow>, val incompleteMonths: Int)
+
 class SriPortalException(val code: String, message: String) : RuntimeException(message)
 
 /**
@@ -35,7 +37,7 @@ class SriPortalException(val code: String, message: String) : RuntimeException(m
 class SriPortalClient(private val props: EinvoicingProperties) {
     private val cfg = props.sri.portal
 
-    fun authenticateAndFetch(ruc: String, additionalId: String, password: String, dateFrom: LocalDate, dateTo: LocalDate): List<SriReceivedRow> {
+    fun authenticateAndFetch(ruc: String, additionalId: String, password: String, dateFrom: LocalDate, dateTo: LocalDate): SriReceivedFetchResult {
         val from = YearMonth.from(dateFrom)
         val to = YearMonth.from(dateTo)
         require(ruc.matches(Regex("[0-9]{13}"))) { "RUC inválido" }
@@ -54,8 +56,8 @@ class SriPortalClient(private val props: EinvoicingProperties) {
         validateSriHost(base)
         val token = login(http, base, ruc, additionalId, password)
         if (token.isBlank()) throw SriPortalException("SRI_AUTH_FAILED", "Keycloak no devolvió token de sesión.")
-        val rows = fetchReceived(http, base, ruc, dateFrom, dateTo)
-        return rows.distinctBy { it.accessKey }
+        val result = fetchReceived(http, base, ruc, dateFrom, dateTo)
+        return result.copy(rows = result.rows.distinctBy { it.accessKey })
     }
 
     private fun login(http: HttpClient, base: URI, ruc: String, additionalId: String, password: String): String {
@@ -121,7 +123,7 @@ class SriPortalClient(private val props: EinvoicingProperties) {
         return accessToken
     }
 
-    private fun fetchReceived(http: HttpClient, base: URI, ruc: String, dateFrom: LocalDate, dateTo: LocalDate): List<SriReceivedRow> {
+    private fun fetchReceived(http: HttpClient, base: URI, ruc: String, dateFrom: LocalDate, dateTo: LocalDate): SriReceivedFetchResult {
         val from = YearMonth.from(dateFrom)
         val to = YearMonth.from(dateTo)
         val menuContext = mapOf(
@@ -153,8 +155,10 @@ class SriPortalClient(private val props: EinvoicingProperties) {
         if (page.statusCode() !in 200..399) throw SriPortalException("SRI_RECEIVED_PAGE_FAILED", "No se pudo abrir comprobantes recibidos en el SRI.")
         var form = parseJsfForm(page.body(), page.uri())
         val all = mutableListOf<SriReceivedRow>()
+        var incompleteMonths = 0
         var month = from
         while (month <= to) {
+            try {
             val fields = form.fields.toMutableMap()
             fields["frmPrincipal:ano"] = month.year.toString()
             fields["frmPrincipal:mes"] = month.monthValue.toString()
@@ -191,9 +195,16 @@ class SriPortalClient(private val props: EinvoicingProperties) {
             val newState = Regex("<update id=\"javax\\.faces\\.ViewState\">\\s*<!\\[CDATA\\[(.*?)]]>", setOf(RegexOption.DOT_MATCHES_ALL))
                 .find(response.body())?.groupValues?.getOrNull(1)
             if (newState != null) form = form.copy(fields = form.fields + ("javax.faces.ViewState" to newState))
+            } catch (e: SriPortalException) {
+                if (e.code == "SRI_REQUIRES_USER_ACTION") throw e
+                incompleteMonths++
+            } catch (_: Exception) {
+                // Un mes defectuoso no cancela los meses siguientes; queda registrado como pendiente.
+                incompleteMonths++
+            }
             month = month.plusMonths(1)
         }
-        return all
+        return SriReceivedFetchResult(all, incompleteMonths)
     }
 
     private data class JsfForm(val action: URI, val fields: Map<String, String>)
