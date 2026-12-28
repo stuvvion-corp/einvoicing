@@ -89,6 +89,7 @@ class SriPortalClient(private val props: EinvoicingProperties) {
         hidden["usuario"] = ruc
         hidden["ciAdicional"] = additionalId
         val response = send(http, "POST", URI.create(action), hidden, page.uri().toString())
+        requireNoCaptcha(response.body())
         val responseDoc = Jsoup.parse(response.body())
         if (responseDoc.selectFirst(".kc-feedback-text") != null) {
             throw SriPortalException("SRI_CREDENTIALS_REJECTED", "El SRI rechazó las credenciales. Actualízalas desde la extensión STUVVION.")
@@ -108,8 +109,8 @@ class SriPortalClient(private val props: EinvoicingProperties) {
             "redirect_uri" to cfg.keycloakRedirectUri,
         ), callback.toString())
         if (tokenResponse.statusCode() !in 200..299) throw SriPortalException("SRI_TOKEN_EXCHANGE_FAILED", "No se pudo completar el intercambio de sesión con el SRI.")
-        val tokenNode = runCatching { tools.jackson.databind.json.JsonMapper.builder().build().readTree(tokenResponse.body()) }.getOrNull()
-        val accessToken = tokenNode?.path("access_token")?.asText()?.takeIf { it.isNotBlank() }
+        val accessToken = Regex("\\\"access_token\\\"\\s*:\\s*\\\"([^\\\"]+)\\\"")
+            .find(tokenResponse.body())?.groupValues?.getOrNull(1)
             ?: throw SriPortalException("SRI_TOKEN_MISSING", "Keycloak no devolvió access_token.")
         send(http, "GET", callback)
         val warmup = send(http, "GET", base.resolve(cfg.warmupPath))
