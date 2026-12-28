@@ -127,6 +127,50 @@ class SriPortalClient(private val props: EinvoicingProperties) {
     private fun fetchReceived(http: HttpClient, base: URI, ruc: String, dateFrom: LocalDate, dateTo: LocalDate): SriReceivedFetchResult {
         val from = YearMonth.from(dateFrom)
         val to = YearMonth.from(dateTo)
+        var form = openReceivedSearchForm(http, base)
+        val all = mutableListOf<SriReceivedRow>()
+        var incompleteMonths = 0
+        var month = from
+        while (month <= to) {
+            try {
+                val result = queryReceivedMonth(http, form, month, dateFrom, dateTo)
+                all += result.first
+                form = result.second
+            } catch (e: SriPortalException) {
+                if (e.code == "SRI_REQUIRES_USER_ACTION") throw e
+                incompleteMonths++
+                try {
+                    // Igual que el driver Laravel: reabre el formulario JSF y reintenta el mes una vez.
+                    form = openReceivedSearchForm(http, base)
+                    val retry = queryReceivedMonth(http, form, month, dateFrom, dateTo)
+                    all += retry.first
+                    form = retry.second
+                    incompleteMonths--
+                } catch (retryError: SriPortalException) {
+                    if (retryError.code == "SRI_REQUIRES_USER_ACTION") throw retryError
+                } catch (_: Exception) {
+                    // Se conserva como mes incompleto y se continúa con el siguiente.
+                }
+            } catch (_: Exception) {
+                incompleteMonths++
+                try {
+                    form = openReceivedSearchForm(http, base)
+                    val retry = queryReceivedMonth(http, form, month, dateFrom, dateTo)
+                    all += retry.first
+                    form = retry.second
+                    incompleteMonths--
+                } catch (retryError: SriPortalException) {
+                    if (retryError.code == "SRI_REQUIRES_USER_ACTION") throw retryError
+                } catch (_: Exception) {
+                    // Se conserva como mes incompleto y se continúa con el siguiente.
+                }
+            }
+            month = month.plusMonths(1)
+        }
+        return SriReceivedFetchResult(all, incompleteMonths, SriPortalSession(http, base))
+    }
+
+    private fun openReceivedSearchForm(http: HttpClient, base: URI): JsfForm {
         val menuContext = mapOf(
             "contextoMPT" to cfg.menuContextUrl,
             "pathMPT" to cfg.menuContextPath,
@@ -153,59 +197,53 @@ class SriPortalClient(private val props: EinvoicingProperties) {
         }
         page = send(http, "GET", base.resolve(cfg.receivedPath), menuContext)
         requireNoCaptcha(page.body())
-        if (page.statusCode() !in 200..399) throw SriPortalException("SRI_RECEIVED_PAGE_FAILED", "No se pudo abrir comprobantes recibidos en el SRI.")
-        var form = parseJsfForm(page.body(), page.uri())
-        val all = mutableListOf<SriReceivedRow>()
-        var incompleteMonths = 0
-        var month = from
-        while (month <= to) {
-            try {
-            val fields = form.fields.toMutableMap()
-            fields["frmPrincipal:ano"] = month.year.toString()
-            fields["frmPrincipal:mes"] = month.monthValue.toString()
-            fields["frmPrincipal:dia"] = "0"
-            fields["javax.faces.partial.ajax"] = "true"
-            fields["javax.faces.source"] = "frmPrincipal:btnConsultarSinRe"
-            fields["javax.faces.partial.execute"] = "@all"
-            fields["javax.faces.partial.render"] = "frmPrincipal:panelListaComprobantes frmPrincipal:tablaCompRecibidos"
-            fields["frmPrincipal:btnConsultarSinRe"] = "frmPrincipal:btnConsultarSinRe"
-            val response = send(http, "POST", form.action, fields, form.action.toString(), mapOf(
-                "Faces-Request" to "partial/ajax",
-                "X-Requested-With" to "XMLHttpRequest",
-            ))
-            requireNoCaptcha(response.body())
-            val html = partialUpdate(response.body(), "frmPrincipal:tablaCompRecibidos")
-                ?: partialUpdate(response.body(), "frmPrincipal:panelListaComprobantes")
-                ?: throw SriPortalException("SRI_JSF_SESSION_EXPIRED", "La sesión JSF expiró durante la consulta. Vuelve a intentar.")
-            val table = Jsoup.parse(html).select("table tbody tr")
-            table.forEach { tr ->
-                val cells = tr.select("td").map { it.text().replace(Regex("\\s+"), " ").trim() }
-                if (cells.size > 3) {
-                    val key = cells[3].trim()
-                    if (key.matches(Regex("[0-9]{49}"))) {
-                        val counter = cells[1].trim()
-                        val id = counter.takeWhile { it.isDigit() }
-                        val name = counter.drop(id.length).trim()
-                        val issueDate = runCatching { LocalDate.parse(key.substring(0, 8), DateTimeFormatter.ofPattern("ddMMyyyy")) }.getOrNull()
-                        if (issueDate != null && !issueDate.isBefore(dateFrom) && !issueDate.isAfter(dateTo)) {
-                            all += SriReceivedRow(key, id, name, key.substring(0, 8))
-                        }
+        if (page.statusCode() !in 200..399) {
+            throw SriPortalException("SRI_RECEIVED_PAGE_FAILED", "No se pudo abrir comprobantes recibidos en el SRI.")
+        }
+        return parseJsfForm(page.body(), page.uri())
+    }
+
+    private fun queryReceivedMonth(
+        http: HttpClient, form: JsfForm, month: YearMonth, dateFrom: LocalDate, dateTo: LocalDate,
+    ): Pair<List<SriReceivedRow>, JsfForm> {
+        val fields = form.fields.toMutableMap()
+        fields["frmPrincipal:ano"] = month.year.toString()
+        fields["frmPrincipal:mes"] = month.monthValue.toString()
+        fields["frmPrincipal:dia"] = "0"
+        fields["javax.faces.partial.ajax"] = "true"
+        fields["javax.faces.source"] = "frmPrincipal:btnConsultarSinRe"
+        fields["javax.faces.partial.execute"] = "@all"
+        fields["javax.faces.partial.render"] = "frmPrincipal:panelListaComprobantes frmPrincipal:tablaCompRecibidos"
+        fields["frmPrincipal:btnConsultarSinRe"] = "frmPrincipal:btnConsultarSinRe"
+        val response = send(http, "POST", form.action, fields, form.action.toString(), mapOf(
+            "Faces-Request" to "partial/ajax", "X-Requested-With" to "XMLHttpRequest",
+        ))
+        requireNoCaptcha(response.body())
+        val html = partialUpdate(response.body(), "frmPrincipal:tablaCompRecibidos")
+            ?: partialUpdate(response.body(), "frmPrincipal:panelListaComprobantes")
+            ?: throw SriPortalException("SRI_JSF_SESSION_EXPIRED", "La sesión JSF expiró durante la consulta mensual.")
+        val rows = mutableListOf<SriReceivedRow>()
+        Jsoup.parse(html).select("table tbody tr").forEach { tr ->
+            val cells = tr.select("td").map { it.text().replace(Regex("\\s+"), " ").trim() }
+            if (cells.size > 3) {
+                val key = cells[3].trim()
+                if (key.matches(Regex("[0-9]{49}"))) {
+                    val counter = cells[1].trim()
+                    val id = counter.takeWhile { it.isDigit() }
+                    val name = counter.drop(id.length).trim()
+                    val issueDate = runCatching {
+                        LocalDate.parse(key.substring(0, 8), DateTimeFormatter.ofPattern("ddMMyyyy"))
+                    }.getOrNull()
+                    if (issueDate != null && !issueDate.isBefore(dateFrom) && !issueDate.isAfter(dateTo)) {
+                        rows += SriReceivedRow(key, id, name, key.substring(0, 8))
                     }
                 }
             }
-            val newState = Regex("<update id=\"javax\\.faces\\.ViewState\">\\s*<!\\[CDATA\\[(.*?)]]>", setOf(RegexOption.DOT_MATCHES_ALL))
-                .find(response.body())?.groupValues?.getOrNull(1)
-            if (newState != null) form = form.copy(fields = form.fields + ("javax.faces.ViewState" to newState))
-            } catch (e: SriPortalException) {
-                if (e.code == "SRI_REQUIRES_USER_ACTION") throw e
-                incompleteMonths++
-            } catch (_: Exception) {
-                // Un mes defectuoso no cancela los meses siguientes; queda registrado como pendiente.
-                incompleteMonths++
-            }
-            month = month.plusMonths(1)
         }
-        return SriReceivedFetchResult(all, incompleteMonths, SriPortalSession(http, base))
+        val newState = Regex("<update id=\"javax\\.faces\\.ViewState\">\\s*<!\\[CDATA\\[(.*?)]]>", setOf(RegexOption.DOT_MATCHES_ALL))
+            .find(response.body())?.groupValues?.getOrNull(1)
+        val updated = if (newState != null) form.copy(fields = form.fields + ("javax.faces.ViewState" to newState)) else form
+        return rows to updated
     }
 
     /**
