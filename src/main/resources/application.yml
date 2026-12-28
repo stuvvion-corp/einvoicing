@@ -83,6 +83,7 @@ einvoicing:
       keycloak-client-id: app-sri-claves-angular
       keycloak-redirect-uri: https://srienlinea.sri.gob.ec/sri-en-linea//contribuyente/perfil
       warmup-path: /tuportal-internet/accederAplicacion.jspa?redireccion=57&idGrupo=55
+      timeout-seconds: ${SRI_HTTP_TIMEOUT:30}
       timeout-ms: 30000
   signing:
     max-concurrent: 4
