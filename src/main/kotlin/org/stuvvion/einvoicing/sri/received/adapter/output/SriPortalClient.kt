@@ -86,6 +86,9 @@ class SriPortalClient(private val props: EinvoicingProperties) {
         val hashed = md5(password) + sha512(password)
         hidden[userField] = user
         hidden[passField] = hashed
+        // El formulario Keycloak del SRI también espera estos nombres explícitos (compatibilidad del portal de referencia).
+        hidden["username"] = user
+        hidden["password"] = hashed
         hidden["usuario"] = ruc
         hidden["ciAdicional"] = additionalId
         val response = send(http, "POST", URI.create(action), hidden, page.uri().toString())
