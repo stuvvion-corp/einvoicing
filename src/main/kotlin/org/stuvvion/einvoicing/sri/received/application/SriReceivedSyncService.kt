@@ -237,6 +237,8 @@ class SriReceivedSyncService(
     private fun parseSecureXml(bytes: ByteArray): org.w3c.dom.Document {
         val factory = DocumentBuilderFactory.newInstance()
         factory.isNamespaceAware = true
+        factory.isXIncludeAware = false
+        factory.isExpandEntityReferences = false
         factory.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true)
         factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
         factory.setFeature("http://xml.org/sax/features/external-general-entities", false)
@@ -264,6 +266,8 @@ class SriReceivedSyncService(
             parent?.getElementsByTagName(name)?.item(0)?.textContent?.trim()
                 ?: parent?.getElementsByTagNameNS("*", name)?.item(0)?.textContent?.trim()
         val info = first("infoTributaria") ?: return null
+        val embeddedAccessKey = value(info, "claveAcceso")
+        if (embeddedAccessKey != null && embeddedAccessKey != accessKey) return null
         val supplier = value(info, "ruc")?.takeIf { it.matches(Regex("[0-9]{13}")) } ?: return null
         val supplierName = value(info, "razonSocial") ?: value(info, "nombreComercial") ?: supplier
         val establishment = value(info, "estab").orEmpty()
