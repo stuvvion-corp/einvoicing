@@ -42,9 +42,18 @@ class SriPortalClient(private val props: EinvoicingProperties) : SriReceivedPort
         if (cfg.issuedPath.isBlank() || cfg.receivedPath.isBlank()) {
             throw SriPortalException("SRI_PORTAL_PATHS_NOT_CONFIGURED", "Configura SRI_PORTAL_DOCS_ISSUED_PATH y SRI_PORTAL_DOCS_RECEIVED_PATH.")
         }
-        val cookies = CookieManager().apply { setCookiePolicy(CookiePolicy.ACCEPT_ALL) }
+        val (http, base) = openSession(ruc, additionalId, password)
+        val result = fetchReceived(http, base, ruc, dateFrom, dateTo)
+        return result.copy(rows = result.rows.distinctBy { it.accessKey })
+    }
+
+    override fun verify(ruc: String, additionalId: String, password: String) {
+        openSession(ruc, additionalId, password)
+    }
+
+    private fun openSession(ruc: String, additionalId: String, password: String): Pair<HttpClient, URI> {
         val http = HttpClient.newBuilder()
-            .cookieHandler(cookies)
+            .cookieHandler(CookieManager().apply { setCookiePolicy(CookiePolicy.ACCEPT_ALL) })
             .connectTimeout(Duration.ofSeconds(cfg.timeoutSeconds.coerceIn(1, 60)))
             .followRedirects(HttpClient.Redirect.NEVER)
             .build()
@@ -52,8 +61,7 @@ class SriPortalClient(private val props: EinvoicingProperties) : SriReceivedPort
         validateSriHost(base)
         val token = login(http, base, ruc, additionalId, password)
         if (token.isBlank()) throw SriPortalException("SRI_AUTH_FAILED", "Keycloak no devolvió token de sesión.")
-        val result = fetchReceived(http, base, ruc, dateFrom, dateTo)
-        return result.copy(rows = result.rows.distinctBy { it.accessKey })
+        return http to base
     }
 
     private fun login(http: HttpClient, base: URI, ruc: String, additionalId: String, password: String): String {
@@ -191,7 +199,6 @@ class SriPortalClient(private val props: EinvoicingProperties) : SriReceivedPort
             throw SriPortalException("SRI_SESSION_INVALIDATED", "El SRI invalidó la sesión durante la navegación.")
         }
         page = send(http, "GET", base.resolve(cfg.receivedPath), menuContext)
-        requireNoCaptcha(page.body())
         if (page.statusCode() !in 200..399) {
             throw SriPortalException("SRI_RECEIVED_PAGE_FAILED", "No se pudo abrir comprobantes recibidos en el SRI.")
         }
@@ -213,10 +220,12 @@ class SriPortalClient(private val props: EinvoicingProperties) : SriReceivedPort
         val response = send(http, "POST", form.action, fields, form.action.toString(), mapOf(
             "Faces-Request" to "partial/ajax", "X-Requested-With" to "XMLHttpRequest",
         ))
-        requireNoCaptcha(response.body())
         val html = partialUpdate(response.body(), "frmPrincipal:tablaCompRecibidos")
             ?: partialUpdate(response.body(), "frmPrincipal:panelListaComprobantes")
-            ?: throw SriPortalException("SRI_JSF_SESSION_EXPIRED", "La sesión JSF expiró durante la consulta mensual.")
+            ?: run {
+                requireNoCaptcha(response.body())
+                throw SriPortalException("SRI_JSF_SESSION_EXPIRED", "La sesión JSF expiró durante la consulta mensual.")
+            }
         val rows = mutableListOf<SriReceivedRow>()
         Jsoup.parse(html).select("table tbody tr").forEach { tr ->
             val cells = tr.select("td").map { it.text().replace(Regex("\\s+"), " ").trim() }
@@ -282,7 +291,6 @@ class SriPortalClient(private val props: EinvoicingProperties) : SriReceivedPort
             }
         }
         page = send(portalSession.http, "GET", portalSession.base.resolve(cfg.receivedPath), menuContext)
-        requireNoCaptcha(page.body())
         if (page.statusCode() !in 200..399) return null
         val form = parseJsfForm(page.body(), page.uri())
         val baseFields = mapOf(

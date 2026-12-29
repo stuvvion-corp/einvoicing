@@ -37,5 +37,8 @@ interface SriReceivedPortal {
         dateTo: LocalDate,
     ): SriReceivedFetchResult
 
+    /** Inicia sesión y nada más: confirma que la clave sirve. Lanza [SriPortalException] si no. */
+    fun verify(ruc: String, additionalId: String, password: String)
+
     fun downloadReceivedXmlFallback(session: SriPortalSession, accessKey: String): ByteArray?
 }

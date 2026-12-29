@@ -1,5 +1,9 @@
 package org.stuvvion.einvoicing.sri.received.application
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.stuvvion.einvoicing.sri.received.application.port.output.SriPortalException
+import org.stuvvion.einvoicing.sri.received.application.port.output.SriReceivedPortal
 import kotlinx.coroutines.reactor.awaitSingle
 import kotlinx.coroutines.reactor.awaitSingleOrNull
 import org.springframework.r2dbc.core.DatabaseClient
@@ -39,6 +43,7 @@ class SriReceivedCredentialService(
     private val vault: SriCredentialVault,
     private val tx: TransactionalOperator,
     private val clock: Clock,
+    private val portal: SriReceivedPortal,
 ) {
     private val random = SecureRandom()
 
@@ -66,7 +71,7 @@ class SriReceivedCredentialService(
         val passwordBytes = password.toByteArray(Charsets.UTF_8)
         val additionalBytes = additionalId.toByteArray(Charsets.UTF_8)
         try {
-            tx.executeAndAwait {
+            val saved = tx.executeAndAwait {
                 val c = db.sql(
                     "SELECT id,organization_id,issuer_id,actor_id FROM einvoicing.sri_credential_challenge " +
                         "WHERE token_hash=:hash AND expires_at>:now AND consumed_at IS NULL"
@@ -113,10 +118,27 @@ class SriReceivedCredentialService(
                             .fetch().rowsUpdated().awaitSingle()
                     }
                 }
+                c
             }
+            verify(saved.organizationId, saved.issuerId, additionalId, password)
         } finally {
             passwordBytes.fill(0)
             additionalBytes.fill(0)
+        }
+    }
+
+    /** Prueba la clave contra el SRI. Si el portal no responde queda PENDING y la comprueba el job. */
+    private suspend fun verify(org: UUID, issuerId: UUID, additionalId: String, password: String) {
+        val ruc = db.sql("SELECT ruc FROM einvoicing.issuer WHERE organization_id=:o AND id=:i")
+            .bind("o", org).bind("i", issuerId).map { r -> r.get("ruc", String::class.java)!!.trim() }
+            .one().awaitSingleOrNull() ?: throw NotFoundException("emisor no encontrado")
+        try {
+            withContext(Dispatchers.IO) { portal.verify(ruc, additionalId, password) }
+            markAuthentication(org, issuerId, true)
+        } catch (e: SriPortalException) {
+            if (e.code != "SRI_CREDENTIALS_REJECTED") return
+            markAuthentication(org, issuerId, false, e.code)
+            throw ConflictException("El SRI rechazó la clave. Corrígela en la extensión y vuelve a consultar.")
         }
     }
 
