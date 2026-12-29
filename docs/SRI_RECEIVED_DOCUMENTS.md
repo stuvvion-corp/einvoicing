@@ -9,7 +9,7 @@ Implementación inicial de `feat/sri-received-documents` dentro de `einvoicing`.
 3. El backend consume el challenge de un solo uso, sella los datos con el `CertificateVault` (AES-256-GCM y AAD `organizationId|issuerId`) y guarda la versión/estado.
 4. La app crea una sincronización indicando emisor y fechas.
 5. El worker recupera el secreto en memoria, inicia sesión Keycloak, establece la sesión JSF del portal, lista las claves de acceso recibidas por mes y recupera el XML autorizado con el `SriGateway` SOAP ya existente.
-6. El XML original se guarda en `received_document`; la clave de acceso es idempotente por organización.
+6. Si SOAP todavía no devuelve autorización, el worker hace un segundo pase SOAP y usa el fallback XML del portal JSF para las claves pendientes. El XML firmado original se guarda en `received_document`; la clave de acceso es idempotente por organización.
 
 ## API
 
@@ -29,7 +29,7 @@ Implementación inicial de `feat/sri-received-documents` dentro de `einvoicing`.
 - `SRI_PORTAL_MENU_FAVORITO` (default `S`)
 - `SRI_HTTP_TIMEOUT` (segundos; default `30`)
 
-Estas variables corresponden al `.env` y a `fiscal-extraction.sri` del Laravel de referencia. El backend hace GET del menú de emitidos con el contexto MPT y después abre la ruta de recibidos con el mismo contexto. `SRI_PORTAL_LOGIN_PATH`, `SRI_PORTAL_RIDE_PATH` y `SRI_SESSION_TTL_MINUTES` se conservan como referencia de la app anterior, pero este worker usa el flujo Keycloak y sesiones efímeras por sincronización; todavía no descarga RIDE.
+Estas variables corresponden al `.env` y a `fiscal-extraction.sri` del Laravel de referencia. El backend hace GET del menú de emitidos con el contexto MPT y después abre la ruta de recibidos con el mismo contexto. `SRI_PORTAL_LOGIN_PATH`, `SRI_PORTAL_RIDE_PATH` y `SRI_SESSION_TTL_MINUTES` se conservan como referencia de la app anterior; este worker descubre el formulario Keycloak mediante el flujo OIDC configurado y usa sesiones efímeras por sincronización. El RIDE/PDF queda fuera del alcance de recibidos.
 
 Los WSDL SOAP de autorización reutilizan `SRI_AUTORIZACION_TEST` y `SRI_AUTORIZACION_PROD` ya configurados en el servicio.
 
@@ -41,12 +41,13 @@ Los WSDL SOAP de autorización reutilizan `SRI_AUTORIZACION_TEST` y `SRI_AUTORIZ
 - Se limita a una sincronización activa por emisor y se acota la concurrencia global.
 - Solo si el portal presenta un widget CAPTCHA interactivo se marca `REQUIRES_USER_ACTION`; la mera presencia de scripts/referencias genéricas a reCAPTCHA no detiene la consulta. No se resuelve ni evade ningún desafío.
 - Si el SRI rechaza credenciales, estas pasan a `INVALID`; la app debe solicitar actualización mediante la extensión.
-- La extracción lista claves de acceso del portal y consulta el XML autorizado por SOAP. Si el SOAP no devuelve autorización, el resultado queda `PARTIAL` para reintento posterior; el fallback de descarga XML desde el portal y RIDE todavía no forman parte de esta primera implementación.
+- La extracción lista claves de acceso del portal y consulta el XML autorizado por SOAP. Si el SOAP no devuelve autorización en el primer pase, se repite la consulta SOAP y después se intenta el XML desde `lnkXml` en el portal de recibidos. Si el portal tampoco entrega un XML autorizado, el resultado queda `PARTIAL`. El RIDE/PDF no forma parte de este flujo.
 
 ## Validación pendiente antes de producción
 
 - Confirmar las rutas de navegación actuales del portal en entorno autorizado.
-- Ejecutar compilación/tests Gradle y pruebas controladas con una cuenta de contribuyente autorizada.
+- CI ejecutado: `./gradlew clean test integrationTest` y construcción Docker completados correctamente en el commit `96c84565ab7728d6bfbfe6e651dd7a90e3b7a51f`.
+- Pendiente: pruebas controladas con una cuenta de contribuyente autorizada.
 - Validar el formulario Keycloak y la respuesta JSF actual; el SRI puede modificar su interfaz.
 - Probar la ruta de desafío CAPTCHA interactivo (si se presenta): pedir intervención sin automatizarla.
-- Probar la navegación MPT con los valores de configuración de Laravel, reintento mensual, segundo pase SOAP y fallback XML de portal.
+- Validar navegación MPT con los valores de configuración de Laravel, reintento mensual, segundo pase SOAP y fallback XML de portal.
