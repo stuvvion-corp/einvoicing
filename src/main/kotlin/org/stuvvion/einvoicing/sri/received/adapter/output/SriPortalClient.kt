@@ -416,7 +416,6 @@ class SriPortalClient(private val props: EinvoicingProperties) : SriReceivedPort
             .header("User-Agent", cfg.userAgent)
             .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
             .header("Accept-Language", "es-EC,es;q=0.9")
-            .header("Connection", "close")
         if (referer != null) builder.header("Referer", referer)
         headers.forEach { (k, v) -> builder.header(k, v) }
         if (method == "POST") {
