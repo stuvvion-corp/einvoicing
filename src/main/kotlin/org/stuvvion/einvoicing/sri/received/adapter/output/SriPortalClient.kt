@@ -53,6 +53,7 @@ class SriPortalClient(private val props: EinvoicingProperties) : SriReceivedPort
 
     private fun openSession(ruc: String, additionalId: String, password: String): Pair<HttpClient, URI> {
         val http = HttpClient.newBuilder()
+            .version(HttpClient.Version.HTTP_1_1)
             .cookieHandler(CookieManager().apply { setCookiePolicy(CookiePolicy.ACCEPT_ALL) })
             .connectTimeout(Duration.ofSeconds(cfg.timeoutSeconds.coerceIn(1, 60)))
             .followRedirects(HttpClient.Redirect.NEVER)

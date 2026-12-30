@@ -101,11 +101,14 @@ class SriGatewayAdapter(private val props: EinvoicingProperties) : SriGateway {
                 .bodyValue(envelope)
                 .exchangeToMono { r ->
                     // 5xx o cualquier no-2xx: el SRI devuelve a veces 500 con SOAP Fault -> incierto.
-                    if (r.statusCode().is2xxSuccessful) r.bodyToMono(ByteArray::class.java) else r.releaseBody().then(reactor.core.publisher.Mono.empty())
+                    if (r.statusCode().is2xxSuccessful) r.bodyToMono(ByteArray::class.java) else {
+                        log.warn("SRI respondió HTTP {}", r.statusCode().value())
+                        r.releaseBody().then(reactor.core.publisher.Mono.empty())
+                    }
                 }
                 .awaitSingleOrNull()
         } catch (e: Exception) {
-            log.warn("llamada SRI fallida: {}", e.javaClass.simpleName) // sin cuerpo ni XML en logs
+            log.warn("llamada SRI fallida: {} causa={}", e.javaClass.simpleName, generateSequence<Throwable>(e) { it.cause }.last().toString()) // sin cuerpo ni XML en logs
             null
         }
     }

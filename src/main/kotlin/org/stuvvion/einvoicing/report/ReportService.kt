@@ -6,11 +6,7 @@ import java.time.YearMonth
 import java.util.UUID
 import org.springframework.stereotype.Service
 import org.stuvvion.einvoicing.document.application.port.output.IssuerRepository
-import org.stuvvion.einvoicing.document.application.port.output.SriAuthorization
-import org.stuvvion.einvoicing.document.application.port.output.SriGateway
-import org.stuvvion.einvoicing.document.domain.model.AccessKey
 import org.stuvvion.einvoicing.issuer.domain.model.Issuer
-import org.stuvvion.einvoicing.document.domain.model.SriEnvironment
 import org.stuvvion.einvoicing.shared.ConflictException
 import org.stuvvion.einvoicing.shared.NotFoundException
 import org.stuvvion.einvoicing.shared.ValidationException
@@ -36,7 +32,6 @@ class ReportService(
     private val repo: ReportRepository,
     private val issuers: IssuerRepository,
     private val workspace: WorkspaceRepository,
-    private val sri: SriGateway,
     private val ride: RideRenderer,
 ) {
     private class Month(
@@ -114,18 +109,6 @@ class ReportService(
             throw ValidationException(listOf("el comprobante es para ${v.buyerId}, no para el emisor ${issuer.ruc}"))
         }
         return if (repo.insert(org, issuerId, v, xml)) v else null
-    }
-
-    /** Descarga del SRI el comprobante con esa clave de acceso y lo importa. */
-    suspend fun importByKey(org: UUID, issuerId: UUID, accessKey: String): ParsedVoucher? {
-        if (!Regex("\\d{49}").matches(accessKey)) throw ValidationException(listOf("la clave de acceso tiene 49 dígitos"))
-        val key = runCatching { AccessKey.parse(accessKey) }.getOrElse { throw ValidationException(listOf("la clave de acceso no es válida")) }
-        val environment = if (accessKey[23] == '2') SriEnvironment.PRODUCTION else SriEnvironment.TEST
-        return when (val result = sri.authorize(environment, key)) {
-            is SriAuthorization.Authorized -> import(org, issuerId, result.xml)
-            is SriAuthorization.Uncertain -> throw ConflictException("el SRI no respondió; intente de nuevo")
-            else -> throw NotFoundException("el SRI no tiene un comprobante autorizado con esa clave")
-        }
     }
 
     suspend fun received(org: UUID, issuerId: UUID, period: YearMonth) = repo.list(org, issuerId, period)

@@ -59,6 +59,7 @@ class SriReceivedSyncService(
     private val credentials: SriReceivedCredentialService,
     private val portal: SriReceivedPortal,
     private val sri: SriGateway,
+    private val downloads: SriDownloadRepository,
 ) {
     private val log = LoggerFactory.getLogger(SriReceivedSyncService::class.java)
 
@@ -188,8 +189,10 @@ class SriReceivedSyncService(
             // encontraba todavía la autorización. Se reutiliza la sesión efímera ya autenticada.
             for (row in unresolvedRows) {
                 update(job.id, "DOWNLOADING", total = rows.size, imported = imported, duplicates = duplicates)
-                val portalXml = portal.downloadReceivedXmlFallback(fetched.session, row.accessKey)
+                // Un 500 o corte del portal no debe tumbar el sync: la clave queda en cola.
+                val portalXml = runCatching { portal.downloadReceivedXmlFallback(fetched.session, row.accessKey) }.getOrNull()
                 if (portalXml == null) {
+                    downloads.enqueue(job.organizationId, job.issuerId, row.accessKey, "el SRI no entregó el XML")
                     partial = true
                     continue
                 }

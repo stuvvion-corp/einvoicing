@@ -23,29 +23,36 @@ import org.springframework.web.bind.annotation.ResponseStatus
 import org.springframework.web.bind.annotation.RestController
 import org.stuvvion.einvoicing.shared.Authz
 import org.stuvvion.einvoicing.shared.ValidationException
+import org.stuvvion.einvoicing.sri.received.application.SriDownloadService
 
 /** Uno de los dos: el XML del comprobante, o su clave de acceso para traerlo del SRI. */
 data class ImportRequest(val issuerId: UUID, @field:Size(max = 200_000) val xml: String? = null, val accessKey: String? = null)
-data class ImportResponse(val imported: Boolean, val number: String?, val supplier: String?)
+data class ImportResponse(val imported: Boolean, val number: String?, val supplier: String?, val pending: Boolean = false)
 data class SupportCodeRequest(@field:Pattern(regexp = "\\d{2}") val supportCode: String)
 
 @RestController
 @RequestMapping("/api/v1")
-class ReportController(private val service: ReportService) {
+class ReportController(private val service: ReportService, private val downloads: SriDownloadService) {
+
+    @GetMapping("/purchases/pending")
+    suspend fun pending(@AuthenticationPrincipal jwt: Jwt, @RequestParam issuerId: UUID) =
+        downloads.pending(Authz.actor(jwt).organizationId, issuerId)
 
     @GetMapping("/purchases")
     suspend fun purchases(@AuthenticationPrincipal jwt: Jwt, @RequestParam issuerId: UUID, @RequestParam month: String) =
         service.received(Authz.actor(jwt).organizationId, issuerId, period(month))
 
     @PostMapping("/purchases")
-    suspend fun import(@AuthenticationPrincipal jwt: Jwt, @Valid @RequestBody body: ImportRequest): ImportResponse {
+    suspend fun import(@AuthenticationPrincipal jwt: Jwt, @Valid @RequestBody body: ImportRequest): ResponseEntity<ImportResponse> {
         val org = Authz.actor(jwt).organizationId
+        var pending = false
         val voucher = when {
             !body.xml.isNullOrBlank() -> service.import(org, body.issuerId, body.xml.toByteArray(Charsets.UTF_8))
-            !body.accessKey.isNullOrBlank() -> service.importByKey(org, body.issuerId, body.accessKey.trim())
+            !body.accessKey.isNullOrBlank() -> downloads.importByKey(org, body.issuerId, body.accessKey.trim()).also { pending = it.pending }.voucher
             else -> throw ValidationException(listOf("envíe el XML o la clave de acceso"))
         }
-        return ImportResponse(voucher != null, voucher?.number, voucher?.issuerName)
+        return ResponseEntity.status(if (pending) HttpStatus.ACCEPTED else HttpStatus.OK)
+            .body(ImportResponse(voucher != null, voucher?.number, voucher?.issuerName, pending))
     }
 
     @GetMapping("/purchases/{id}/xml")
