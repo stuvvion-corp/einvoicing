@@ -1,5 +1,6 @@
 package org.stuvvion.einvoicing.sri.received.application
 
+import org.slf4j.LoggerFactory
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
@@ -59,6 +60,8 @@ class SriReceivedSyncService(
     private val portal: SriReceivedPortal,
     private val sri: SriGateway,
 ) {
+    private val log = LoggerFactory.getLogger(SriReceivedSyncService::class.java)
+
     suspend fun request(org: UUID, actor: String, body: SriSyncRequest): SriSyncCreated {
         if (body.dateFrom.isAfter(body.dateTo)) throw ConflictException("dateFrom debe ser anterior o igual a dateTo")
         if (body.dateFrom.isBefore(LocalDate.now().minusYears(5))) throw ConflictException("el rango máximo de consulta es cinco años")
@@ -214,6 +217,8 @@ class SriReceivedSyncService(
                 update(job.id, "FAILED", imported = imported, duplicates = duplicates, error = e.code, finished = true)
             }
         } catch (e: Exception) {
+            // Sin el mensaje: puede llevar URL con datos de sesión del SRI. La pila dice dónde falló.
+            log.warn("sri sync failed id={} cause={} at={}", job.id, e.javaClass.name, e.stackTrace.take(12).joinToString(" < "))
             update(job.id, "FAILED", imported = imported, duplicates = duplicates, error = e.javaClass.simpleName.uppercase().take(64), finished = true)
         }
     }

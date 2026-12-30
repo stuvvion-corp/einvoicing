@@ -97,7 +97,7 @@ class SriPortalClient(private val props: EinvoicingProperties) : SriReceivedPort
         hidden["password"] = hashed
         hidden["usuario"] = ruc
         hidden["ciAdicional"] = additionalId
-        val response = send(http, "POST", URI.create(action), hidden, page.uri().toString())
+        val response = send(http, "POST", safeUri(action), hidden, page.uri().toString())
         requireNoCaptcha(response.body())
         val responseDoc = Jsoup.parse(response.body())
         if (responseDoc.selectFirst(".kc-feedback-text") != null) {
@@ -105,7 +105,7 @@ class SriPortalClient(private val props: EinvoicingProperties) : SriReceivedPort
         }
         val location = response.headers().firstValue("location").orElse(null)
             ?: throw SriPortalException("SRI_CREDENTIALS_REJECTED", "El SRI no aceptó las credenciales o requiere una acción adicional.")
-        val callback = base.resolve(location)
+        val callback = base.resolve(encodeUrl(location))
         val code = callback.rawQuery?.split("&")?.mapNotNull {
             val pair = it.split("=", limit = 2)
             if (pair.firstOrNull() == "code") pair.getOrNull(1) else null
@@ -188,7 +188,7 @@ class SriPortalClient(private val props: EinvoicingProperties) : SriReceivedPort
             val response = send(http, "POST", security.first, security.second, finalUri.toString())
             val location = response.headers().firstValue("location").orElse(null)
             if (location != null) {
-                page = send(http, "GET", finalUri.resolve(location))
+                page = send(http, "GET", finalUri.resolve(encodeUrl(location)))
                 finalUri = page.uri()
             } else {
                 page = response
@@ -283,7 +283,7 @@ class SriPortalClient(private val props: EinvoicingProperties) : SriReceivedPort
             val response = send(portalSession.http, "POST", security.first, security.second, finalUri.toString())
             val location = response.headers().firstValue("location").orElse(null)
             if (location != null) {
-                page = send(portalSession.http, "GET", finalUri.resolve(location))
+                page = send(portalSession.http, "GET", finalUri.resolve(encodeUrl(location)))
                 finalUri = page.uri()
             } else {
                 page = response
@@ -353,7 +353,7 @@ class SriPortalClient(private val props: EinvoicingProperties) : SriReceivedPort
         val doc = Jsoup.parse(html, pageUri.toString())
         val form = doc.selectFirst("form#frmPrincipal,form[name=frmPrincipal]")
             ?: throw SriPortalException("SRI_JSF_FORM_MISSING", "No se encontró frmPrincipal; el SRI pudo cambiar su portal o expirar la sesión.")
-        val action = form.absUrl("action").takeIf { it.isNotBlank() }?.let(URI::create) ?: pageUri
+        val action = form.absUrl("action").takeIf { it.isNotBlank() }?.let(::safeUri) ?: pageUri
         ensureSriUri(action)
         val fields = linkedMapOf<String, String>()
         form.select("input[name]").forEach { input ->
@@ -375,7 +375,7 @@ class SriPortalClient(private val props: EinvoicingProperties) : SriReceivedPort
         if (!html.contains("j_security_check")) return null
         val doc = Jsoup.parse(html, pageUri.toString())
         val form = doc.selectFirst("form[action*=j_security_check]") ?: return null
-        val action = form.absUrl("action").takeIf { it.isNotBlank() }?.let(URI::create) ?: return null
+        val action = form.absUrl("action").takeIf { it.isNotBlank() }?.let(::safeUri) ?: return null
         ensureSriUri(action)
         return action to form.select("input[name]").associate { it.attr("name") to it.attr("value") }
     }
@@ -398,7 +398,7 @@ class SriPortalClient(private val props: EinvoicingProperties) : SriReceivedPort
                 val location = response.headers().firstValue("location").orElse(null)
                 if (response.statusCode() in setOf(301, 302, 303, 307, 308) && location != null) {
                     currentReferer = current.toString()
-                    current = current.resolve(location)
+                    current = current.resolve(encodeUrl(location))
                     ensureSriUri(current)
                 } else return response
             }
@@ -441,6 +441,16 @@ class SriPortalClient(private val props: EinvoicingProperties) : SriReceivedPort
         val separator = if (uri.rawQuery.isNullOrBlank()) "?" else "&"
         return URI.create(uri.toString() + separator + query)
     }
+
+    /** El SRI devuelve URL con espacios y tildes sin codificar, que [URI] rechaza con IllegalArgumentException. */
+    private fun encodeUrl(value: String): String {
+        val percents = value.trim().replace(Regex("%(?![0-9A-Fa-f]{2})"), "%25")
+        return Regex("[^A-Za-z0-9\\-._~:/?#\\[\\]@!$&'()*+,;=%]").replace(percents) { match ->
+            match.value.toByteArray(StandardCharsets.UTF_8).joinToString("") { "%%%02X".format(it) }
+        }
+    }
+
+    private fun safeUri(value: String): URI = URI.create(encodeUrl(value))
 
     private fun ensureSriUri(uri: URI) {
         val baseHost = URI.create(cfg.baseUrl).host.lowercase()
