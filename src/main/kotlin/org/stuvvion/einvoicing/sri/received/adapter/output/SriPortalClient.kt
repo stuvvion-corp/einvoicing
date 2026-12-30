@@ -1,6 +1,7 @@
 package org.stuvvion.einvoicing.sri.received.adapter.output
 
 import org.jsoup.Jsoup
+import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Component
 import org.stuvvion.einvoicing.config.EinvoicingProperties
 import org.stuvvion.einvoicing.sri.received.application.port.output.SriPortalException
@@ -32,6 +33,7 @@ private data class SriPortalSessionImpl(internal val http: HttpClient, internal 
 @Component
 class SriPortalClient(private val props: EinvoicingProperties) : SriReceivedPortal {
     private val cfg = props.sri.portal
+    private val log = LoggerFactory.getLogger(SriPortalClient::class.java)
 
     override fun authenticateAndFetch(ruc: String, additionalId: String, password: String, dateFrom: LocalDate, dateTo: LocalDate): SriReceivedFetchResult {
         val from = YearMonth.from(dateFrom)
@@ -134,12 +136,15 @@ class SriPortalClient(private val props: EinvoicingProperties) : SriReceivedPort
         var form = openReceivedSearchForm(http, base)
         val all = mutableListOf<SriReceivedRow>()
         var incompleteMonths = 0
+        var succeededMonths = 0
+        var lastError: SriPortalException? = null
         var month = from
         while (month <= to) {
             try {
                 val result = queryReceivedMonth(http, form, month, dateFrom, dateTo)
                 all += result.first
                 form = result.second
+                succeededMonths++
             } catch (e: SriPortalException) {
                 if (e.code == "SRI_REQUIRES_USER_ACTION") throw e
                 incompleteMonths++
@@ -150,10 +155,14 @@ class SriPortalClient(private val props: EinvoicingProperties) : SriReceivedPort
                     all += retry.first
                     form = retry.second
                     incompleteMonths--
+                    succeededMonths++
                 } catch (retryError: SriPortalException) {
                     if (retryError.code == "SRI_REQUIRES_USER_ACTION") throw retryError
-                } catch (_: Exception) {
+                    lastError = retryError
+                    log.warn("sri received month failed month={} code={}", month, retryError.code)
+                } catch (retryError: Exception) {
                     // Se conserva como mes incompleto y se continúa con el siguiente.
+                    log.warn("sri received month failed month={} cause={}", month, retryError.javaClass.name)
                 }
             } catch (_: Exception) {
                 incompleteMonths++
@@ -163,14 +172,20 @@ class SriPortalClient(private val props: EinvoicingProperties) : SriReceivedPort
                     all += retry.first
                     form = retry.second
                     incompleteMonths--
+                    succeededMonths++
                 } catch (retryError: SriPortalException) {
                     if (retryError.code == "SRI_REQUIRES_USER_ACTION") throw retryError
-                } catch (_: Exception) {
+                    lastError = retryError
+                    log.warn("sri received month failed month={} code={}", month, retryError.code)
+                } catch (retryError: Exception) {
                     // Se conserva como mes incompleto y se continúa con el siguiente.
+                    log.warn("sri received month failed month={} cause={}", month, retryError.javaClass.name)
                 }
             }
             month = month.plusMonths(1)
         }
+        // Si no se pudo consultar ningún mes, es un fallo y no un resultado vacío.
+        if (succeededMonths == 0) throw lastError ?: SriPortalException("SRI_QUERY_FAILED", "No se pudo consultar ningún mes en el SRI.")
         return SriReceivedFetchResult(all, incompleteMonths, SriPortalSessionImpl(http, base))
     }
 
@@ -228,7 +243,8 @@ class SriPortalClient(private val props: EinvoicingProperties) : SriReceivedPort
                 throw SriPortalException("SRI_JSF_SESSION_EXPIRED", "La sesión JSF expiró durante la consulta mensual.")
             }
         val rows = mutableListOf<SriReceivedRow>()
-        Jsoup.parse(html).select("table tbody tr").forEach { tr ->
+        val tableRows = Jsoup.parse(html).select("table tbody tr")
+        tableRows.forEach { tr ->
             val cells = tr.select("td").map { it.text().replace(Regex("\\s+"), " ").trim() }
             if (cells.size > 3) {
                 val key = cells[3].trim()
@@ -243,6 +259,19 @@ class SriPortalClient(private val props: EinvoicingProperties) : SriReceivedPort
                         rows += SriReceivedRow(key, id, name, key.substring(0, 8))
                     }
                 }
+            }
+        }
+        if (rows.isEmpty()) {
+            // Diagnóstico sin cookies, ViewState ni claves: solo la forma de la respuesta y los avisos del SRI.
+            val updates = Regex("<update id=\"([^\"]+)\"").findAll(response.body()).map { it.groupValues[1] }.toList()
+            val messages = sriMessages(response.body())
+            log.warn(
+                "sri received empty month={} http={} bytes={} updates={} tableRows={} maxCells={} messages={}",
+                month, response.statusCode(), response.body().length, updates, tableRows.size,
+                tableRows.maxOfOrNull { it.select("td").size } ?: 0, messages,
+            )
+            if (messages.any { it.contains("captcha", ignoreCase = true) }) {
+                throw SriPortalException("SRI_REQUIRES_USER_ACTION", "El SRI rechazó la consulta mensual pidiendo CAPTCHA.")
             }
         }
         val newState = Regex("<update id=\"javax\\.faces\\.ViewState\">\\s*<!\\[CDATA\\[(.*?)]]>", setOf(RegexOption.DOT_MATCHES_ALL))
@@ -380,6 +409,16 @@ class SriPortalClient(private val props: EinvoicingProperties) : SriReceivedPort
         ensureSriUri(action)
         return action to form.select("input[name]").associate { it.attr("name") to it.attr("value") }
     }
+
+    /** Textos de aviso que PrimeFaces incluye en la respuesta parcial. */
+    private fun sriMessages(xml: String): List<String> =
+        Regex("<!\\[CDATA\\[(.*?)]]>", setOf(RegexOption.DOT_MATCHES_ALL)).findAll(xml)
+            .flatMap {
+                Jsoup.parse(it.groupValues[1])
+                    .select("[class*=ui-messages-], [class*=ui-message-], .ui-growl-message, .ui-datatable-empty-message")
+                    .map { el -> el.text().replace(Regex("[0-9]{10,}"), "#").take(200) }
+            }
+            .filter { it.isNotBlank() }.distinct().take(10).toList()
 
     private fun partialUpdate(xml: String, id: String): String? {
         val escaped = Regex.escape(id)
