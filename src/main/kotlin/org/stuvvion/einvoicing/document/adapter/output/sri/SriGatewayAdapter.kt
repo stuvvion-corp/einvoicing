@@ -15,8 +15,11 @@ import org.stuvvion.einvoicing.document.domain.model.AccessKey
 import org.stuvvion.einvoicing.document.domain.model.SriEnvironment
 import org.w3c.dom.Document
 import org.w3c.dom.Element
+import org.xml.sax.InputSource
 import reactor.netty.http.client.HttpClient
-import java.io.ByteArrayInputStream
+import java.io.StringReader
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
 import java.time.Duration
 import java.time.Instant
 import java.time.OffsetDateTime
@@ -89,6 +92,7 @@ class SriGatewayAdapter(private val props: EinvoicingProperties) : SriGateway {
                 else -> SriAuthorization.Uncertain("estado de autorización desconocido")
             }
         } catch (e: Exception) {
+            log.warn("respuesta de autorización ilegible: {}", e.javaClass.simpleName)
             SriAuthorization.Uncertain("respuesta ilegible: ${e.javaClass.simpleName}")
         }
     }
@@ -129,7 +133,14 @@ class SriGatewayAdapter(private val props: EinvoicingProperties) : SriGateway {
             isXIncludeAware = false
             isExpandEntityReferences = false
         }
-        return f.newDocumentBuilder().parse(ByteArrayInputStream(bytes))
+        return f.newDocumentBuilder().parse(InputSource(StringReader(decode(bytes))))
+    }
+
+    /** El SRI puede responder en ISO-8859-1 sin declararlo; el parser asumiría UTF-8 y rechazaría tildes y eñes. */
+    private fun decode(bytes: ByteArray): String = try {
+        Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString()
+    } catch (_: CharacterCodingException) {
+        String(bytes, charset("windows-1252"))
     }
 
     private fun first(node: org.w3c.dom.Node, local: String): Element? {

@@ -18,11 +18,12 @@ import java.util.concurrent.atomic.AtomicReference
 class SriGatewayAdapterTest {
     private var status = 200
     private var body = ""
+    private var charset = Charsets.UTF_8
     private val lastRequest = AtomicReference<String>()
     private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
         createContext("/") { ex ->
             lastRequest.set(ex.requestBody.readBytes().toString(Charsets.UTF_8))
-            val b = body.toByteArray()
+            val b = body.toByteArray(charset)
             ex.responseHeaders.add("Content-Type", "text/xml;charset=UTF-8")
             ex.sendResponseHeaders(status, if (b.isEmpty()) -1 else b.size.toLong())
             if (b.isNotEmpty()) ex.responseBody.use { it.write(b) } else ex.close()
@@ -79,6 +80,14 @@ class SriGatewayAdapterTest {
         assertEquals(java.time.Instant.parse("2026-12-01T15:15:30Z"), r.at)
         assertTrue(r.xml.toString(Charsets.UTF_8).contains("comprobante"))
         assertTrue(lastRequest.get().contains("<claveAccesoComprobante>${key.value}</claveAccesoComprobante>"))
+    }
+
+    @Test fun `AUTORIZADO en ISO-8859-1 conserva tildes y enes`() = runTest {
+        charset = Charsets.ISO_8859_1
+        body = env("""<RespuestaAutorizacionComprobante><numeroComprobantes>1</numeroComprobantes><autorizaciones><autorizacion><estado>AUTORIZADO</estado><numeroAutorizacion>${key.value}</numeroAutorizacion><comprobante><![CDATA[<factura><razonSocial>COMPAÑÍA</razonSocial></factura>]]></comprobante></autorizacion></autorizaciones></RespuestaAutorizacionComprobante>""")
+        val r = gateway.authorize(SriEnvironment.TEST, key)
+        assertTrue(r is SriAuthorization.Authorized, r.toString())
+        assertTrue((r as SriAuthorization.Authorized).xml.toString(Charsets.UTF_8).contains("COMPAÑÍA"))
     }
 
     @Test fun `NO AUTORIZADO con mensajes`() = runTest {
