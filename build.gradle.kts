@@ -42,6 +42,7 @@ dependencies {
     implementation(libs.reactor.kotlin)
     implementation(libs.coroutines.core)
     implementation(libs.coroutines.reactor)
+    implementation("com.microsoft.playwright:playwright:1.49.0")
 
     // Firma XAdES-BES (ver docs/12_XML_SIGNATURE_ARCHITECTURE.md; NO verificada contra celcer)
     implementation(libs.dss.xades)

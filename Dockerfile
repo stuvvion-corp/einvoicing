@@ -18,15 +18,24 @@ RUN --mount=type=cache,target=/root/.gradle ./gradlew --no-daemon bootJar -x tes
 
 # ---- runtime ----
 FROM eclipse-temurin:${JAVA_VERSION}-jre
-RUN apt-get update && apt-get install -y --no-install-recommends curl tini \
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    curl tini \
+    libnss3 libnspr4 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 \
+    libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 \
+    libgbm1 libasound2 libpango-1.0-0 libcairo2 \
  && rm -rf /var/lib/apt/lists/* \
- && groupadd --system --gid 10001 app && useradd --system --uid 10001 --gid app --no-create-home app
+ && groupadd --system --gid 10001 app && useradd --system --uid 10001 --gid app --create-home app
+
 WORKDIR /app
 COPY --from=build --chown=app:app /extracted/dependencies/ ./
 COPY --from=build --chown=app:app /extracted/spring-boot-loader/ ./
 COPY --from=build --chown=app:app /extracted/snapshot-dependencies/ ./
 COPY --from=build --chown=app:app /extracted/application/ ./
+
+# Descargar binario de Chromium para Playwright en el home del usuario 'app'
 USER 10001:10001
+RUN java -cp "BOOT-INF/classes:BOOT-INF/lib/*" com.microsoft.playwright.CLI install chromium
+
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=3s --start-period=60s CMD curl -fsS http://127.0.0.1:8080/actuator/health || exit 1
 ENTRYPOINT ["/usr/bin/tini","--","java","-XX:MaxRAMPercentage=75","-XX:+ExitOnOutOfMemoryError","org.springframework.boot.loader.launch.JarLauncher"]

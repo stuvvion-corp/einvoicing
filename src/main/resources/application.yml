@@ -75,6 +75,7 @@ einvoicing:
       base-url: ${SRI_PORTAL_BASE_URL:https://srienlinea.sri.gob.ec}
       issued-path: ${SRI_PORTAL_DOCS_ISSUED_PATH:/comprobantes-electronicos-internet/pages/consultas/menu.jsf}
       received-path: ${SRI_PORTAL_DOCS_RECEIVED_PATH:/comprobantes-electronicos-internet/pages/consultas/recibidos/comprobantesRecibidos.jsf}
+      captcha-api-key: ${SRI_CAPTCHA_API_KEY:}
       menu-context-url: ${SRI_PORTAL_MENU_CONTEXTO:https://srienlinea.sri.gob.ec/tuportal-internet}
       menu-context-path: ${SRI_PORTAL_MENU_PATH:Facturación Electrónica}
       menu-favorite: ${SRI_PORTAL_MENU_FAVORITO:S}
