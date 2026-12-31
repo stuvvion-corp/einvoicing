@@ -30,7 +30,9 @@ class ReceivedDocumentsController(
         @RequestBody request: SriCredentialsRequest
     ): ResponseEntity<SriCredentialsResponse> {
         val orgId = jwt.extractOrgId()
-        require(request.ruc.matches(Regex("^\d{13}$"))) { "El RUC debe contener 13 dígitos numéricos" }
+        require(request.ruc.matches(Regex("""^\d{13}$"""))) {
+            "El RUC debe contener 13 dígitos numéricos"
+        }
         require(request.password.isNotBlank()) { "La clave del portal SRI es obligatoria" }
 
         val saved = syncService.savePortalCredentials(orgId, request.ruc, request.password)
