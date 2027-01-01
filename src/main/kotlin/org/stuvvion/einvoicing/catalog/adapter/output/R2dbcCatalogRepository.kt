@@ -12,17 +12,20 @@ import java.util.UUID
 
 @Repository
 class R2dbcCatalogRepository(private val db: DatabaseClient) : CatalogRepository {
-    private val cols = "id, code, name, kind, unit_price, vat_rate, active, description, (image IS NOT NULL) AS has_image, updated_at"
+    private val json = tools.jackson.module.kotlin.jacksonObjectMapper()
+    private val cols = "id, code, name, kind, unit_price, vat_rate, active, description, (image IS NOT NULL) AS has_image, updated_at, details::text AS details"
     private fun map(r: io.r2dbc.spi.Readable) = CatalogItem(
         r.get("id", UUID::class.java)!!, r.get("code", String::class.java)!!, r.get("name", String::class.java)!!,
         r.get("kind", String::class.java)!!, r.get("unit_price", BigDecimal::class.java)!!, r.get("vat_rate", String::class.java)!!,
         r.get("active", java.lang.Boolean::class.java)!!.booleanValue(), r.get("description", String::class.java),
         r.get("has_image", java.lang.Boolean::class.java)!!.booleanValue(), r.get("updated_at", java.time.OffsetDateTime::class.java)?.toInstant(),
+        json.readValue(r.get("details", String::class.java)!!, CatalogDetails::class.java),
     )
 
     override suspend fun search(org: UUID, q: String?, status: CatalogStatus, limit: Int, offset: Int): CatalogPage {
         val active = when (status) { CatalogStatus.ACTIVE -> " AND active"; CatalogStatus.ARCHIVED -> " AND NOT active"; CatalogStatus.ALL -> "" }
-        val where = "organization_id = :o" + active + if (q != null) " AND (lower(code) LIKE :n OR lower(name) LIKE :n)" else ""
+        val where = "organization_id = :o" + active + if (q != null) " AND (lower(code) LIKE :n OR lower(name) LIKE :n" +
+            " OR lower(details->>'barcode') LIKE :n OR lower(details->>'auxiliaryCode') LIKE :n)" else ""
         fun bind(s: DatabaseClient.GenericExecuteSpec) = s.bind("o", org).let { if (q != null) it.bind("n", "%" + q.lowercase().replace("%", "") + "%") else it }
         val total = bind(db.sql("SELECT count(*) AS c FROM einvoicing.catalog_item WHERE $where"))
             .map { r -> r.get("c", java.lang.Long::class.java)!!.toLong() }.one().awaitSingle()
@@ -66,7 +69,7 @@ class R2dbcCatalogRepository(private val db: DatabaseClient) : CatalogRepository
         db.sql("INSERT INTO einvoicing.catalog_item (id, organization_id, code, name, kind, unit_price, vat_rate) VALUES (:id,:o,:c,:n,:k,:p,:v)")
             .bind("id", id).bind("o", org).bind("c", i.code).bind("n", i.name).bind("k", i.kind).bind("p", i.unitPrice).bind("v", i.vatRate)
             .fetch().rowsUpdated().awaitSingle()
-        if (i.description != null || i.image != null) update(org, id, i)
+        if (i.description != null || i.image != null || i.details != null) update(org, id, i)
         return id
     }
 
@@ -74,10 +77,12 @@ class R2dbcCatalogRepository(private val db: DatabaseClient) : CatalogRepository
     override suspend fun update(org: UUID, id: UUID, i: CatalogInput): Boolean {
         val description = if (i.description == null) "" else ", description=nullif(:d, '')"
         val image = if (i.image == null) "" else if (i.image.isEmpty()) ", image=NULL, image_type=NULL" else ", image=:img, image_type=:t"
-        var s = db.sql("UPDATE einvoicing.catalog_item SET code=:c, name=:n, kind=:k, unit_price=:p, vat_rate=:v$description$image, updated_at=now(), version=version+1 " +
+        val details = if (i.details == null) "" else ", details=CAST(:det AS jsonb)"
+        var s = db.sql("UPDATE einvoicing.catalog_item SET code=:c, name=:n, kind=:k, unit_price=:p, vat_rate=:v$description$image$details, updated_at=now(), version=version+1 " +
             "WHERE organization_id=:o AND id=:id").bind("id", id).bind("o", org).bind("c", i.code).bind("n", i.name).bind("k", i.kind)
             .bind("p", i.unitPrice).bind("v", i.vatRate)
         if (i.description != null) s = s.bind("d", i.description)
+        if (i.details != null) s = s.bind("det", json.writeValueAsString(i.details))
         if (i.image != null && i.image.isNotEmpty()) s = s.bind("img", i.image).bind("t", i.imageType!!)
         return s.fetch().rowsUpdated().awaitSingle() > 0
     }

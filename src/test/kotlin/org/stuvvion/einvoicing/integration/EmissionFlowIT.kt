@@ -214,7 +214,7 @@ class EmissionFlowIT {
         owner.get().uri("/api/v1/catalog/$full/image").exchange().expectStatus().isOk.expectBody()
             .jsonPath("$.type").isEqualTo("image/png").jsonPath("$.image").isEqualTo(Base64.getEncoder().encodeToString(png))
         // Un cliente antiguo que no envía los campos nuevos no los borra; vacío sí.
-        fun put(extra: Map<String, String>) = owner.put().uri("/api/v1/catalog/$full").contentType(MediaType.APPLICATION_JSON)
+        fun put(extra: Map<String, Any>) = owner.put().uri("/api/v1/catalog/$full").contentType(MediaType.APPLICATION_JSON)
             .bodyValue(mapOf("code" to "FICHA", "name" to "Ficha 2", "unitPrice" to 2) + extra).exchange().expectStatus().isOk.expectBody()
         put(emptyMap()).jsonPath("$.description").isEqualTo("Detalle").jsonPath("$.hasImage").isEqualTo(true)
         put(mapOf("description" to "", "image" to "")).jsonPath("$.description").isEmpty.jsonPath("$.hasImage").isEqualTo(false)
@@ -227,6 +227,21 @@ class EmissionFlowIT {
         put(emptyMap()).jsonPath("$.active").isEqualTo(false)
         owner.post().uri("/api/v1/catalog/$full/restore").exchange().expectStatus().isNoContent
         owner.get().uri("/api/v1/catalog?q=FICHA").exchange().expectBody().jsonPath("$.total").isEqualTo(1)
+        // Ficha comercial: se guarda normalizada, se busca por código de barras, sin enviarla no se borra y se valida.
+        put(mapOf("details" to mapOf("barcode" to " 7861234567890 ", "category" to "Bebidas", "unit" to "caja", "priceLists" to listOf(mapOf("name" to "Mayorista", "price" to 1.5)))))
+            .jsonPath("$.details.barcode").isEqualTo("7861234567890").jsonPath("$.details.unit").isEqualTo("CAJA").jsonPath("$.details.priceLists[0].price").isEqualTo(1.5)
+        put(emptyMap()).jsonPath("$.details.category").isEqualTo("Bebidas")
+        owner.get().uri("/api/v1/catalog?q=7861234567890").exchange().expectBody().jsonPath("$.total").isEqualTo(1)
+        owner.put().uri("/api/v1/catalog/$full").contentType(MediaType.APPLICATION_JSON)
+            .bodyValue(mapOf("code" to "FICHA", "name" to "X", "details" to mapOf("maxDiscountPct" to 120))).exchange().expectStatus().isEqualTo(422)
+        // Excel con las columnas nuevas; una celda vacía conserva lo guardado.
+        fun importSheet(vararg cells: String) = owner.post().uri("/api/v1/catalog/import/file").contentType(MediaType.APPLICATION_OCTET_STREAM)
+            .bodyValue(org.stuvvion.einvoicing.shared.Spreadsheet.write(listOf(org.stuvvion.einvoicing.catalog.application.TEMPLATE_HEADER, cells.toList())))
+            .exchange().expectStatus().isOk.expectBody().jsonPath("$.errors.length()").isEqualTo(0)
+        importSheet("FICHA", "Ficha 2", "PRODUCTO", "2", "15", "PROV-1", "", "Marca X", "Texto", "", "", "", "a, b", "", "", "", "0", "0,50", "", "NO", "", "")
+        owner.get().uri("/api/v1/catalog/$full").exchange().expectBody().jsonPath("$.details.category").isEqualTo("Bebidas")
+            .jsonPath("$.details.brand").isEqualTo("Marca X").jsonPath("$.details.tags.length()").isEqualTo(2).jsonPath("$.details.allowDiscount").isEqualTo(false)
+            .jsonPath("$.details.standardCost").isEqualTo(0.5).jsonPath("$.details.quantityDecimals").isEqualTo(0).jsonPath("$.description").isEqualTo("Texto")
         val sequences = "/api/v1/issuers/$issuer/emission-points/$point/sequences"
         for (last in listOf(150, 3)) owner.put().uri(sequences).contentType(MediaType.APPLICATION_JSON)
             .bodyValue(mapOf("last" to mapOf("01" to last))).exchange().expectStatus().isNoContent

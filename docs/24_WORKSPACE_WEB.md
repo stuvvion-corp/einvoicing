@@ -26,7 +26,7 @@ Management es la única fuente de identidad. Flujo web: Management "Abrir app" �
 Plan, pagos y usuarios se administran solo en Management; esta app solo consulta `module.einvoicing` y reporta uso.
 
 ## Endpoints nuevos
-`GET /api/v1/taxpayers/{id}` · `/contacts` (CRUD, `/import` CSV, `/import/template`) · `/catalog` (CRUD; DELETE archiva; `?status=ACTIVE|ARCHIVED|ALL`, `/{id}/restore`, `/{id}/image`) · `GET /documents/search|export|by-access-key/{key}` · `/drafts` (CRUD, por usuario) · `GET /issuers`, `/issuers/{id}/establishments|emission-points` · `/auth/sso/exchange|session|logout`.
+`GET /api/v1/taxpayers/{id}` · `/contacts` (CRUD, `/import` CSV, `/import/template`) · `/catalog` (CRUD; DELETE archiva; `?status=ACTIVE|ARCHIVED|ALL`, `/{id}/restore`, `/{id}/image`; `details` guarda códigos secundarios, clasificación, unidades, costos, listas de precio y reglas de descuento: `null` conserva, y aún no se aplican al emitir) · `GET /documents/search|export|by-access-key/{key}` · `/drafts` (CRUD, por usuario) · `GET /issuers`, `/issuers/{id}/establishments|emission-points` · `/auth/sso/exchange|session|logout`.
 
 ## Variables nuevas (solo nombres)
 `SRI_CATASTRO_ENABLED`, `SRI_CATASTRO_URL`, `SESSION_COOKIE_SECURE` (false solo en desarrollo http).

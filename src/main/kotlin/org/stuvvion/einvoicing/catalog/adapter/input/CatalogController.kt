@@ -30,10 +30,12 @@ data class CatalogRequest(
     @field:Size(max = 2000) val description: String? = null,
     /** PNG o JPG en base64, hasta 150 KB. `null` conserva la imagen; vacío la quita. */
     @field:Size(max = 210_000) val image: String? = null,
+    /** `null` conserva la ficha guardada; si se envía, la reemplaza completa. */
+    val details: CatalogDetails? = null,
 ) {
     fun toInput() = CatalogInput(code, name, kind, unitPrice, vatRate, description, image?.let {
         runCatching { Base64.getDecoder().decode(it) }.getOrElse { throw ValidationException(listOf("imagen: base64 inválido")) }
-    })
+    }, details = details)
 }
 data class CatalogIdResponse(val id: UUID)
 data class CatalogImageResponse(val image: String, val type: String)
@@ -61,10 +63,7 @@ class CatalogController(private val svc: CatalogService) {
         svc.importRows(Authz.actor(jwt).organizationId, Spreadsheet.read(uploadedBytes(body)), companyName)
 
     @GetMapping("/import/template.xlsx", produces = [Spreadsheet.XLSX_TYPE])
-    suspend fun excelTemplate(): ByteArray = Spreadsheet.write(listOf(
-        listOf("codigo (opcional)", "nombre", "tipo (PRODUCTO o SERVICIO)", "precio sin IVA", "iva (15, 5, 0, exento, no objeto)"),
-        listOf("", "Ejemplo: Consultoría por hora", "SERVICIO", "25.00", "15"),
-    ))
+    suspend fun excelTemplate(): ByteArray = Spreadsheet.write(listOf(TEMPLATE_HEADER, TEMPLATE_EXAMPLE))
 
     @GetMapping("/{id}")
     suspend fun get(@AuthenticationPrincipal jwt: Jwt, @PathVariable id: UUID) = svc.get(Authz.actor(jwt).organizationId, id)
