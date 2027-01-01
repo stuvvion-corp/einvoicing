@@ -1,6 +1,7 @@
 package org.stuvvion.einvoicing.catalog.application
 
 import org.springframework.stereotype.Service
+import org.stuvvion.einvoicing.issuer.branding.IssuerBranding
 import org.stuvvion.einvoicing.shared.ConflictException
 import org.stuvvion.einvoicing.shared.NotFoundException
 import org.stuvvion.einvoicing.shared.Spreadsheet
@@ -8,8 +9,17 @@ import org.stuvvion.einvoicing.shared.ValidationException
 import java.math.BigDecimal
 import java.util.UUID
 
-data class CatalogItem(val id: UUID, val code: String, val name: String, val kind: String, val unitPrice: BigDecimal, val vatRate: String, val active: Boolean)
-data class CatalogInput(val code: String, val name: String, val kind: String = "PRODUCT", val unitPrice: BigDecimal = BigDecimal.ZERO, val vatRate: String = "FIFTEEN")
+data class CatalogItem(
+    val id: UUID, val code: String, val name: String, val kind: String, val unitPrice: BigDecimal, val vatRate: String, val active: Boolean,
+    val description: String? = null, val hasImage: Boolean = false, val updatedAt: java.time.Instant? = null,
+)
+/** [description] e [image]: `null` conserva lo guardado (clientes que no envían el campo); vacío lo quita. */
+data class CatalogInput(
+    val code: String, val name: String, val kind: String = "PRODUCT", val unitPrice: BigDecimal = BigDecimal.ZERO, val vatRate: String = "FIFTEEN",
+    val description: String? = null, val image: ByteArray? = null, val imageType: String? = null,
+)
+class CatalogImage(val bytes: ByteArray, val type: String)
+enum class CatalogStatus { ACTIVE, ARCHIVED, ALL }
 /**
  * Prefijo de los códigos automáticos: la primera letra y las siguientes consonantes del nombre de la empresa
  * («stuvvion» → STV, «ZXHUB S.A.S.» → ZXH). Sin nombre útil: ITM.
@@ -26,17 +36,20 @@ data class CatalogPage(val items: List<CatalogItem>, val total: Long)
 data class CatalogImportResult(val created: Int, val updated: Int, val errors: List<String>)
 
 interface CatalogRepository {
-    suspend fun search(org: UUID, q: String?, limit: Int, offset: Int): CatalogPage
+    suspend fun search(org: UUID, q: String?, status: CatalogStatus, limit: Int, offset: Int): CatalogPage
+    /** Incluye los archivados. */
     suspend fun find(org: UUID, id: UUID): CatalogItem?
-    /** Mayor número usado en códigos `PREFIJO-n`, incluidos los ítems eliminados; 0 si no hay ninguno. */
+    suspend fun image(org: UUID, id: UUID): CatalogImage?
+    /** Mayor número usado en códigos `PREFIJO-n`, incluidos los ítems archivados; 0 si no hay ninguno. */
     suspend fun lastCodeNumber(org: UUID, prefix: String): Int
-    /** Ítem con ese código (aunque esté eliminado) o, sin código, activo con ese nombre. */
+    /** Ítem con ese código (aunque esté archivado) o, sin código, activo con ese nombre. */
     suspend fun findIdByCode(org: UUID, code: String): UUID?
     suspend fun findIdByName(org: UUID, name: String): UUID?
     suspend fun existsCode(org: UUID, code: String, exceptId: UUID?): Boolean
     suspend fun insert(org: UUID, i: CatalogInput): UUID
     suspend fun update(org: UUID, id: UUID, i: CatalogInput): Boolean
-    suspend fun deactivate(org: UUID, id: UUID): Boolean
+    /** Archiva (`active=false`) o restaura. Devuelve false si el ítem no existe o ya estaba así. */
+    suspend fun setActive(org: UUID, id: UUID, active: Boolean): Boolean
 }
 
 @Service
@@ -44,10 +57,12 @@ class CatalogService(private val repo: CatalogRepository) {
     /** Nombres válidos del enum de tarifas de IVA del dominio; se compara por texto para no acoplar el catálogo al modelo de comprobantes. */
     private val rates = setOf("ZERO", "FIVE", "TWELVE", "FOURTEEN", "FIFTEEN", "NOT_SUBJECT", "EXEMPT", "THIRTEEN")
 
-    suspend fun search(org: UUID, q: String?, limit: Int, offset: Int) =
-        repo.search(org, q?.trim()?.takeIf { it.isNotEmpty() }, limit.coerceIn(1, 100), offset.coerceAtLeast(0))
+    suspend fun search(org: UUID, q: String?, limit: Int, offset: Int, status: CatalogStatus = CatalogStatus.ACTIVE) =
+        repo.search(org, q?.trim()?.takeIf { it.isNotEmpty() }, status, limit.coerceIn(1, 100), offset.coerceAtLeast(0))
 
     suspend fun get(org: UUID, id: UUID) = repo.find(org, id) ?: throw NotFoundException("producto no encontrado")
+
+    suspend fun image(org: UUID, id: UUID) = repo.image(org, id) ?: throw NotFoundException("el producto no tiene imagen")
 
     /** Sin código, se asigna el siguiente `PREFIJO-0001` de la empresa. */
     suspend fun create(org: UUID, i: CatalogInput, companyName: String? = null): UUID {
@@ -66,7 +81,10 @@ class CatalogService(private val repo: CatalogRepository) {
         if (!repo.update(org, id, n)) throw NotFoundException("producto no encontrado")
     }
 
-    suspend fun delete(org: UUID, id: UUID) { if (!repo.deactivate(org, id)) throw NotFoundException("producto no encontrado") }
+    /** Los ítems no se borran: se archivan, y dejan de ofrecerse al facturar. */
+    suspend fun delete(org: UUID, id: UUID) { if (!repo.setActive(org, id, false)) throw NotFoundException("producto no encontrado") }
+
+    suspend fun restore(org: UUID, id: UUID) { if (!repo.setActive(org, id, true)) throw NotFoundException("producto archivado no encontrado") }
 
     /**
      * Carga masiva: cabecera `codigo,nombre,tipo,precio,iva`. Actualiza por código (o por nombre si no hay código) y crea el resto.
@@ -83,7 +101,9 @@ class CatalogService(private val repo: CatalogRepository) {
                 val existing = if (input.code.isNotEmpty()) repo.findIdByCode(org, input.code) else repo.findIdByName(org, input.name)
                 if (existing == null) { create(org, input, companyName); created++ }
                 else {
-                    update(org, existing, input.copy(code = input.code.ifEmpty { get(org, existing).code })); updated++
+                    update(org, existing, input.copy(code = input.code.ifEmpty { get(org, existing).code }))
+                    repo.setActive(org, existing, true) // volver a cargar un ítem archivado lo restaura
+                    updated++
                 }
             } catch (e: ValidationException) {
                 errors += "línea ${i + 2}: ${e.violations.joinToString("; ")}"
@@ -118,9 +138,12 @@ class CatalogService(private val repo: CatalogRepository) {
 
     private fun check(i: CatalogInput): CatalogInput {
         val v = mutableListOf<String>()
-        val n = i.copy(code = i.code.trim(), name = i.name.trim())
+        val image = i.image
+        val imageType = image?.takeIf { it.isNotEmpty() }?.let { IssuerBranding.logoType(it, "la imagen") }
+        val n = i.copy(code = i.code.trim(), name = i.name.trim(), description = i.description?.trim(), imageType = imageType)
         if (n.code.isEmpty() || n.code.length > 25) v += "código obligatorio (máx. 25)"
         if (n.name.isEmpty() || n.name.length > 300) v += "nombre obligatorio (máx. 300)"
+        if ((n.description?.length ?: 0) > 2000) v += "la descripción admite hasta 2000 caracteres"
         if (n.kind !in setOf("PRODUCT", "SERVICE")) v += "tipo inválido"
         if (n.unitPrice.signum() < 0) v += "el precio no puede ser negativo"
         if (n.vatRate !in rates) v += "tarifa de IVA inválida"
