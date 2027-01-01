@@ -12,15 +12,17 @@ import java.util.UUID
 
 @Repository
 class R2dbcCatalogRepository(private val db: DatabaseClient) : CatalogRepository {
-    private val cols = "id, code, name, kind, unit_price, vat_rate, active"
+    private val cols = "id, code, name, kind, unit_price, vat_rate, active, description, (image IS NOT NULL) AS has_image, updated_at"
     private fun map(r: io.r2dbc.spi.Readable) = CatalogItem(
         r.get("id", UUID::class.java)!!, r.get("code", String::class.java)!!, r.get("name", String::class.java)!!,
         r.get("kind", String::class.java)!!, r.get("unit_price", BigDecimal::class.java)!!, r.get("vat_rate", String::class.java)!!,
-        r.get("active", java.lang.Boolean::class.java)!!.booleanValue(),
+        r.get("active", java.lang.Boolean::class.java)!!.booleanValue(), r.get("description", String::class.java),
+        r.get("has_image", java.lang.Boolean::class.java)!!.booleanValue(), r.get("updated_at", java.time.OffsetDateTime::class.java)?.toInstant(),
     )
 
-    override suspend fun search(org: UUID, q: String?, limit: Int, offset: Int): CatalogPage {
-        val where = "organization_id = :o AND active" + if (q != null) " AND (lower(code) LIKE :n OR lower(name) LIKE :n)" else ""
+    override suspend fun search(org: UUID, q: String?, status: CatalogStatus, limit: Int, offset: Int): CatalogPage {
+        val active = when (status) { CatalogStatus.ACTIVE -> " AND active"; CatalogStatus.ARCHIVED -> " AND NOT active"; CatalogStatus.ALL -> "" }
+        val where = "organization_id = :o" + active + if (q != null) " AND (lower(code) LIKE :n OR lower(name) LIKE :n)" else ""
         fun bind(s: DatabaseClient.GenericExecuteSpec) = s.bind("o", org).let { if (q != null) it.bind("n", "%" + q.lowercase().replace("%", "") + "%") else it }
         val total = bind(db.sql("SELECT count(*) AS c FROM einvoicing.catalog_item WHERE $where"))
             .map { r -> r.get("c", java.lang.Long::class.java)!!.toLong() }.one().awaitSingle()
@@ -30,8 +32,14 @@ class R2dbcCatalogRepository(private val db: DatabaseClient) : CatalogRepository
     }
 
     override suspend fun find(org: UUID, id: UUID) =
-        db.sql("SELECT $cols FROM einvoicing.catalog_item WHERE organization_id=:o AND id=:i AND active").bind("o", org).bind("i", id)
+        db.sql("SELECT $cols FROM einvoicing.catalog_item WHERE organization_id=:o AND id=:i").bind("o", org).bind("i", id)
             .map { r -> map(r) }.one().awaitSingleOrNull()
+
+    override suspend fun image(org: UUID, id: UUID): CatalogImage? =
+        db.sql("SELECT image, image_type FROM einvoicing.catalog_item WHERE organization_id=:o AND id=:i AND image IS NOT NULL")
+            .bind("o", org).bind("i", id)
+            .map { r -> CatalogImage(r.get("image", ByteArray::class.java)!!, r.get("image_type", String::class.java)!!) }
+            .one().awaitSingleOrNull()
 
     override suspend fun lastCodeNumber(org: UUID, prefix: String): Int =
         db.sql("SELECT coalesce(max(substring(code FROM '[0-9]+$')::bigint), 0) AS n FROM einvoicing.catalog_item " +
@@ -58,15 +66,23 @@ class R2dbcCatalogRepository(private val db: DatabaseClient) : CatalogRepository
         db.sql("INSERT INTO einvoicing.catalog_item (id, organization_id, code, name, kind, unit_price, vat_rate) VALUES (:id,:o,:c,:n,:k,:p,:v)")
             .bind("id", id).bind("o", org).bind("c", i.code).bind("n", i.name).bind("k", i.kind).bind("p", i.unitPrice).bind("v", i.vatRate)
             .fetch().rowsUpdated().awaitSingle()
+        if (i.description != null || i.image != null) update(org, id, i)
         return id
     }
 
-    override suspend fun update(org: UUID, id: UUID, i: CatalogInput) =
-        db.sql("UPDATE einvoicing.catalog_item SET code=:c, name=:n, kind=:k, unit_price=:p, vat_rate=:v, active=true, updated_at=now(), version=version+1 " +
+    /** No cambia el estado: editar un ítem archivado no lo restaura. */
+    override suspend fun update(org: UUID, id: UUID, i: CatalogInput): Boolean {
+        val description = if (i.description == null) "" else ", description=nullif(:d, '')"
+        val image = if (i.image == null) "" else if (i.image.isEmpty()) ", image=NULL, image_type=NULL" else ", image=:img, image_type=:t"
+        var s = db.sql("UPDATE einvoicing.catalog_item SET code=:c, name=:n, kind=:k, unit_price=:p, vat_rate=:v$description$image, updated_at=now(), version=version+1 " +
             "WHERE organization_id=:o AND id=:id").bind("id", id).bind("o", org).bind("c", i.code).bind("n", i.name).bind("k", i.kind)
-            .bind("p", i.unitPrice).bind("v", i.vatRate).fetch().rowsUpdated().awaitSingle() > 0
+            .bind("p", i.unitPrice).bind("v", i.vatRate)
+        if (i.description != null) s = s.bind("d", i.description)
+        if (i.image != null && i.image.isNotEmpty()) s = s.bind("img", i.image).bind("t", i.imageType!!)
+        return s.fetch().rowsUpdated().awaitSingle() > 0
+    }
 
-    override suspend fun deactivate(org: UUID, id: UUID) =
-        db.sql("UPDATE einvoicing.catalog_item SET active=false, updated_at=now() WHERE organization_id=:o AND id=:i AND active")
-            .bind("o", org).bind("i", id).fetch().rowsUpdated().awaitSingle() > 0
+    override suspend fun setActive(org: UUID, id: UUID, active: Boolean) =
+        db.sql("UPDATE einvoicing.catalog_item SET active=:a, updated_at=now() WHERE organization_id=:o AND id=:i AND active<>:a")
+            .bind("a", active).bind("o", org).bind("i", id).fetch().rowsUpdated().awaitSingle() > 0
 }

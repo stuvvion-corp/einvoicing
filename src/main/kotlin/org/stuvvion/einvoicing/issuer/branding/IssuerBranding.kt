@@ -10,19 +10,19 @@ class IssuerBranding(val logo: ByteArray?, val logoType: String?, val email: Str
         const val MAX_LOGO_BYTES = 150 * 1024
 
         /** Acepta solo PNG o JPEG decodificables y de tamaño moderado: el logo acaba dentro de un PDF. */
-        fun logoType(bytes: ByteArray): String {
-            if (bytes.size > MAX_LOGO_BYTES) throw ValidationException(listOf("el logo admite hasta 150 KB"))
+        fun logoType(bytes: ByteArray, name: String = "el logo"): String {
+            if (bytes.size > MAX_LOGO_BYTES) throw ValidationException(listOf("$name admite hasta 150 KB"))
             val type = when {
                 bytes.size > 8 && bytes[0] == 0x89.toByte() && bytes[1] == 'P'.code.toByte() -> "image/png"
                 bytes.size > 3 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte() -> "image/jpeg"
-                else -> throw ValidationException(listOf("el logo debe ser PNG o JPG"))
+                else -> throw ValidationException(listOf("$name debe ser PNG o JPG"))
             }
             val size = javax.imageio.ImageIO.createImageInputStream(bytes.inputStream()).use { input ->
                 val reader = javax.imageio.ImageIO.getImageReaders(input).asSequence().firstOrNull() ?: return@use null
                 reader.input = input
                 runCatching { reader.getWidth(0) to reader.getHeight(0) }.getOrNull().also { reader.dispose() }
-            } ?: throw ValidationException(listOf("el logo está dañado"))
-            if (size.first > 2000 || size.second > 2000) throw ValidationException(listOf("el logo admite hasta 2000 px por lado"))
+            } ?: throw ValidationException(listOf("$name está dañado"))
+            if (size.first > 2000 || size.second > 2000) throw ValidationException(listOf("$name admite hasta 2000 px por lado"))
             return type
         }
     }

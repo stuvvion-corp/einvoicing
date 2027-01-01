@@ -27,6 +27,27 @@ class RideRendererTest {
         assertEquals(key, com.google.zxing.oned.Code128Reader().decode(bmp).text)
     }
 
+    @Test fun `la factura muestra descuento, formas de pago y datos del emisor que exige el RIDE`() {
+        val full = String(xml()).replace("<dirMatriz>Quito</dirMatriz>", "<dirMatriz>Quito</dirMatriz><contribuyenteRimpe>CONTRIBUYENTE RÉGIMEN RIMPE</contribuyenteRimpe>")
+            .replace("<fechaEmision>22/12/2026</fechaEmision>", "<fechaEmision>22/12/2026</fechaEmision><dirEstablecimiento>Av. Sucursal</dirEstablecimiento><obligadoContabilidad>SI</obligadoContabilidad><direccionComprador>Calle Cliente</direccionComprador>")
+            .replace("<importeTotal>", "<totalDescuento>0.75</totalDescuento><pagos><pago><formaPago>19</formaPago><total>11.50</total><plazo>30</plazo><unidadTiempo>dias</unidadTiempo></pago></pagos><importeTotal>")
+            .replace("<cantidad>1</cantidad><precioUnitario>10.00</precioUnitario>", "<cantidad>2.000000</cantidad><precioUnitario>5.000000</precioUnitario>")
+        val html = String(r.renderHtml(full.toByteArray()))
+        for (text in listOf("RIMPE", "Av. Sucursal", "Calle Cliente", ">0.75<", "19 · Tarjeta de crédito · plazo 30 dias", "<td class=\"r\">2</td>", "<td class=\"r\">5.00</td>", "IVA 15% (base 10.00)"))
+            assertTrue(html.contains(text), text)
+        assertEquals("%PDF-", String(r.renderPdf(full.toByteArray()).copyOf(5)))
+    }
+
+    @Test fun `la liquidacion de compra y la guia de remision no salen como factura`() {
+        val settlement = String(r.renderHtml("""<liquidacionCompra><infoTributaria><estab>001</estab></infoTributaria><infoLiquidacionCompra><fechaEmision>23/12/2026</fechaEmision>
+<razonSocialProveedor>Proveedor Uno</razonSocialProveedor><identificacionProveedor>1710034065</identificacionProveedor><importeTotal>5.00</importeTotal></infoLiquidacionCompra></liquidacionCompra>""".toByteArray()))
+        for (text in listOf("<b>LIQUIDACIÓN DE COMPRA</b>", "Proveedor Uno", "1710034065", "<b>5.00</b>")) assertTrue(settlement.contains(text), text)
+        val guide = String(r.renderHtml("""<guiaRemision><infoTributaria><estab>001</estab></infoTributaria><infoGuiaRemision><razonSocialTransportista>Carga SA</razonSocialTransportista><placa>ABC1234</placa></infoGuiaRemision>
+<destinatarios><destinatario><razonSocialDestinatario>Destino</razonSocialDestinatario><detalles><detalle><codigoInterno>K1</codigoInterno><descripcion>Caja</descripcion><cantidad>3.000000</cantidad></detalle></detalles></destinatario></destinatarios></guiaRemision>""".toByteArray()))
+        for (text in listOf("<b>GUÍA DE REMISIÓN</b>", "Carga SA", "ABC1234", "Destino", "Caja", ">3<")) assertTrue(guide.contains(text), text)
+        assertFalse(guide.contains("Importe total"))
+    }
+
     @Test fun `la nota de credito se titula como tal y dice que factura modifica`() {
         val html = String(r.renderHtml("""<notaCredito><infoTributaria><estab>001</estab><ptoEmi>002</ptoEmi><secuencial>000000009</secuencial></infoTributaria>
 <infoNotaCredito><fechaEmision>23/12/2026</fechaEmision><razonSocialComprador>Luz Paz</razonSocialComprador><identificacionComprador>1710034065</identificacionComprador>

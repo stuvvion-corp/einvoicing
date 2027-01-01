@@ -204,6 +204,29 @@ class EmissionFlowIT {
         importItems("12").jsonPath("$.created").isEqualTo(0).jsonPath("$.updated").isEqualTo(1)
         owner.get().uri("/api/v1/catalog?q=Cargado").exchange().expectStatus().isOk.expectBody()
             .jsonPath("$.total").isEqualTo(1).jsonPath("$.items[0].code").isEqualTo("STV-0003").jsonPath("$.items[0].vatRate").isEqualTo("FIFTEEN")
+        // Ficha con descripción e imagen; archivar, filtrar y restaurar.
+        val png = java.io.ByteArrayOutputStream().also {
+            javax.imageio.ImageIO.write(java.awt.image.BufferedImage(8, 8, java.awt.image.BufferedImage.TYPE_INT_RGB), "png", it)
+        }.toByteArray()
+        val full = id(owner, "/api/v1/catalog", mapOf("code" to "FICHA", "name" to "Ficha", "unitPrice" to 2, "description" to " Detalle ", "image" to Base64.getEncoder().encodeToString(png)))
+        owner.get().uri("/api/v1/catalog/$full").exchange().expectStatus().isOk.expectBody()
+            .jsonPath("$.description").isEqualTo("Detalle").jsonPath("$.hasImage").isEqualTo(true)
+        owner.get().uri("/api/v1/catalog/$full/image").exchange().expectStatus().isOk.expectBody()
+            .jsonPath("$.type").isEqualTo("image/png").jsonPath("$.image").isEqualTo(Base64.getEncoder().encodeToString(png))
+        // Un cliente antiguo que no envía los campos nuevos no los borra; vacío sí.
+        fun put(extra: Map<String, String>) = owner.put().uri("/api/v1/catalog/$full").contentType(MediaType.APPLICATION_JSON)
+            .bodyValue(mapOf("code" to "FICHA", "name" to "Ficha 2", "unitPrice" to 2) + extra).exchange().expectStatus().isOk.expectBody()
+        put(emptyMap()).jsonPath("$.description").isEqualTo("Detalle").jsonPath("$.hasImage").isEqualTo(true)
+        put(mapOf("description" to "", "image" to "")).jsonPath("$.description").isEmpty.jsonPath("$.hasImage").isEqualTo(false)
+        owner.put().uri("/api/v1/catalog/$full").contentType(MediaType.APPLICATION_JSON)
+            .bodyValue(mapOf("code" to "FICHA", "name" to "X", "image" to Base64.getEncoder().encodeToString("no soy imagen".toByteArray())))
+            .exchange().expectStatus().isEqualTo(422)
+        owner.delete().uri("/api/v1/catalog/$full").exchange().expectStatus().isNoContent
+        owner.get().uri("/api/v1/catalog?q=FICHA").exchange().expectBody().jsonPath("$.total").isEqualTo(0)
+        owner.get().uri("/api/v1/catalog?q=FICHA&status=ARCHIVED").exchange().expectBody().jsonPath("$.total").isEqualTo(1)
+        put(emptyMap()).jsonPath("$.active").isEqualTo(false)
+        owner.post().uri("/api/v1/catalog/$full/restore").exchange().expectStatus().isNoContent
+        owner.get().uri("/api/v1/catalog?q=FICHA").exchange().expectBody().jsonPath("$.total").isEqualTo(1)
         val sequences = "/api/v1/issuers/$issuer/emission-points/$point/sequences"
         for (last in listOf(150, 3)) owner.put().uri(sequences).contentType(MediaType.APPLICATION_JSON)
             .bodyValue(mapOf("last" to mapOf("01" to last))).exchange().expectStatus().isNoContent
